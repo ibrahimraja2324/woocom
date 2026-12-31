@@ -60,3 +60,15 @@ Research requirement: each subsequent domain must examine current competitors, o
 - https://woocommerce.com/products/pickscan/ — scan verification and tiered subscription, including free limited plan.
 - https://www.shiphero.com/software-features/picking-methods — different picking methods by order mix, tote verification and location routing.
 - https://www.odoo.com/documentation/master/applications/inventory_and_mrp/inventory/shipping_receiving/picking_methods/wave.html — consolidated picking and sorting handoff.
+
+## Picking, packing and verification — provisional pending explicit approval
+PCK-001–012, PAK-001–012 and VER-001–012 proposed in specification round 04. User requested continuation with no unexpected costs; this is not treated as explicit approval of every proposed requirement.
+
+## Mandatory cost boundary (approved)
+No upfront expenditure or mandatory vendor-operated infrastructure, paid APIs, recurring SDK fees, per-customer compute or remote licence checks. Use customer-hosted PHP, database, native authentication and browser capabilities. Optional customer-owned hardware must not be necessary for basic operation. Transaction fees, taxes, refunds, maintenance and support remain commercial costs to assess.
+
+## Proposed exception, staff and data requirements (round 05)
+EXC-001–010: record shortages/damage/identifier issues/cancellations/refunds/changes; block affected work only; surface unresolved exceptions; record reason/quantity/time/user; supervisor resolution; revalidate before resume; no silent substitution; no automatic refunds/inventory adjustments/cancellations; preserve unaffected work; local retained history.
+STF-001–012: native WP accounts; numbered print stations; optional named assignments; administrator/supervisor/worker capabilities; assignment-scoped access; exception reporting without order edit; supervisor reassignment; optional teams/shifts; attributable actions; individual sessions on shared devices; no biometrics/surveillance/external identity; no per-seat licence charges.
+DAT-001–015: local WP database; separate plugin records; native WC APIs; atomic reservations; concurrency/version checks; versioned migrations; data minimisation; retention/deletion; CSV/JSON export; preserve on deactivation/upgrade; explicit uninstall options; interrupted-operation recovery; no mandatory external services/telemetry/licence checks; bounded indexed queries; ordinary WP backup compatibility.
+Research (2026-12-31): https://www.odoo.com/documentation/20.0/applications/inventory_and_mrp/inventory/warehouses_storage/inventory_management/scrap_inventory.html ; https://www.shiphero.com/security ; https://developer.woocommerce.com/docs/features/orders/high-performance-order-storage/recipe-book/ ; https://woocommerce.com/document/product-order-change-log/ . Vendor documentation, not independent buyer evidence.
