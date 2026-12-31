@@ -2,7 +2,7 @@
 /**
  * Plugin Name: PackWorkload Pro
  * Description: Persistent packing sessions, advanced balancing and workload visualization for PackWorkload.
- * Version: 0.4.1
+ * Version: 0.4.2
  * Requires PHP: 7.4
  * License: GPL-2.0-or-later
  * Requires Plugins: packworkload
@@ -330,7 +330,9 @@ function pwpro_router() {
         check_admin_referer('pwpro_workspace');
         $p=static function($k){return isset($_POST[$k])&&is_string($_POST[$k])?wp_unslash($_POST[$k]):'';};
         $action=$p('workspace_action');
-        if ($action==='create') {
+        if ($action==='claim') {
+            $result=pwpro_claim($id);
+        } elseif ($action==='create') {
             $count=(int)$p('count');$result=pwpro_create($count,'items');
             if (!is_wp_error($result)&&$result>0) update_option('pwpro_station_count',$count,false);
         } elseif (in_array($action,['verify','complete','scan'],true)) {
@@ -385,6 +387,14 @@ function pwpro_router() {
         $max=1;foreach ($loads as $l) $max=max($max,$l[0]+$l[1]+$l[2]);
         foreach ($loads as $s=>$l) {echo '<div class="pw-line"><strong>Station '.esc_html($s).'</strong><div class="pw-track">';foreach (['#cbd5e1','#315da8','#ad661c'] as $i=>$color) if ($l[$i]>0) echo '<span style="width:'.esc_attr(100*$l[$i]/$max).'%;background:'.$color.';color:'.($i?'white':'#202c3c').'">'.esc_html($l[$i]).'</span>';echo '</div><span>'.esc_html($l[1]).' ready · '.esc_html($l[2]).' blocked</span>'.$link('Open station',['view'=>'packing','station'=>$s]).'</div>';}
         if (!$loads) echo '<p>No outstanding assignments.</p>';echo '</section>';
+    } elseif ($view==='packing'&&$id&&!isset($active[$id])) {
+        $existing=$wpdb->get_row($wpdb->prepare("SELECT state FROM $table WHERE order_id=%d",$id));
+        $order=wc_get_order($id);$snapshot=pwpro_snapshot($order);
+        echo '<section class="pw-panel"><h2>Order #'.esc_html($order?$order->get_order_number():$id).'</h2>';
+        if ($existing) echo '<p>'.esc_html($existing->state==='packed'?'Already packed.':'Assignment unavailable.').'</p>';
+        elseif (!$snapshot) echo '<p>This order has no eligible packing work.</p>';
+        else { $form('claim');echo '<p>'.esc_html($snapshot['items']).' units to pack. Direct packing uses station 1.</p><button class="button button-primary">Start packing</button></form>'; }
+        echo '</section>';
     } elseif ($view==='packing'&&$id&&isset($active[$id])) {
         [$r,$o,$v,$changed]=$active[$id];$station=(int)$r->station;
         echo '<section class="pw-panel"><p>Station '.esc_html($station).' · '.$link('Change order',['view'=>'packing','station'=>$station]).'</p><h2>Order #'.esc_html($o['number']).'</h2><strong class="pw-remaining">'.esc_html(max(0,$o['items']-array_sum($v))).' units remaining</strong><progress max="'.esc_attr($o['items']).'" value="'.esc_attr(array_sum($v)).'"></progress>';
@@ -417,5 +427,48 @@ function pwpro_router() {
         }
         if (!$shown) echo '<p>No matching orders.</p>';echo '</section>';
     }
-    echo '<p><a href="'.esc_url(admin_url('admin.php?page=wc-orders')).'">WooCommerce Orders (HPOS)</a> · <a href="'.esc_url(admin_url('edit.php?post_type=shop_order')).'">Orders (legacy)</a></p><details><summary>Packing records and print lists</summary><p>'.$link('Saved packing lists',['view'=>'board']).' '.$link('Packed orders',['view'=>'history']).' '.$link('Read-only allocation',['view'=>'preview']).'</p></details></div>';
+    echo '<p><a href="'.esc_url(pwpro_orders_url()).'">WooCommerce Orders</a></p><details><summary>Packing records and print lists</summary><p>'.$link('Saved packing lists',['view'=>'board']).' '.$link('Packed orders',['view'=>'history']).' '.$link('Read-only allocation',['view'=>'preview']).'</p></details></div>';
 }
+
+function pwpro_orders_url() {
+    return class_exists('Automattic\\WooCommerce\\Utilities\\OrderUtil') && \Automattic\WooCommerce\Utilities\OrderUtil::custom_orders_table_usage_is_enabled()
+        ? admin_url('admin.php?page=wc-orders') : admin_url('edit.php?post_type=shop_order');
+}
+function pwpro_claim($id) {
+    global $wpdb;
+    if (!current_user_can('manage_woocommerce')) return new WP_Error('permission','Access denied.');
+    $snapshot=pwpro_snapshot(wc_get_order($id));
+    if (!$snapshot) return new WP_Error('eligible','This order has no eligible packing work.');
+    $json=wp_json_encode($snapshot);
+    if ($json===false) return new WP_Error('encoding','Could not save order.');
+    $table=pwpro_table();
+    return $wpdb->query($wpdb->prepare("INSERT INTO $table (order_id,batch,station,state,snapshot,created) VALUES (%d,%s,1,'pending',%s,%s) ON DUPLICATE KEY UPDATE order_id=order_id",$id,wp_generate_uuid4(),$json,current_time('mysql',true)));
+}
+function pwpro_order_columns($columns) {
+    if (current_user_can('manage_woocommerce')) $columns['pwpro_packing']='Packing';
+    return $columns;
+}
+add_filter('manage_edit-shop_order_columns','pwpro_order_columns');
+add_filter('manage_woocommerce_page_wc-orders_columns','pwpro_order_columns');
+function pwpro_order_column($column,$order) {
+    if ($column!=='pwpro_packing'||!current_user_can('manage_woocommerce')) return;
+    if (!is_object($order)) $order=wc_get_order($order);
+    if (!$order) return;
+    global $wpdb;
+    $id=$order->get_id();$table=pwpro_table();
+    $row=$wpdb->get_row($wpdb->prepare("SELECT * FROM $table WHERE order_id=%d",$id));
+    if ($wpdb->last_error) {echo 'Unavailable';return;}
+    $snapshot=pwpro_snapshot($order);
+    if ($row && $row->state==='packed') {echo 'Packed';return;}
+    if ($row) {
+        $changed=wp_json_encode($snapshot)!==$row->snapshot;
+        $verified=json_decode($row->verified??'[]',true)?:[];
+        $label=$changed?'Needs attention':(array_sum($verified)>0?'Packing':'Assigned');
+        echo esc_html($label).' · Station '.esc_html($row->station).'<br>';
+        $action=$changed?'Review':'Open packing';
+    } elseif ($snapshot) {echo 'Not assigned<br>';$action='Pack order';}
+    else {echo '&mdash;';return;}
+    echo '<a href="'.esc_url(pwpro_url(['view'=>'packing','order'=>$id])).'">'.esc_html($action).'</a>';
+}
+add_action('manage_shop_order_posts_custom_column','pwpro_order_column',10,2);
+add_action('manage_woocommerce_page_wc-orders_custom_column','pwpro_order_column',10,2);
