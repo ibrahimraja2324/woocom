@@ -24,16 +24,17 @@ function ps_snapshot() {
 $before=ps_snapshot();
 foreach (['items','orders','lines'] as $metric) {
     $html=ps_render(2,$metric);
-    ps_assert(strpos($html,'6 eligible orders; 0 excluded; 0 outside')!==false,$metric.' eligible orders');
+    ps_assert(strpos($html,'5 eligible orders; 1 excluded; 0 outside')!==false,$metric.' eligible orders');
     preg_match_all('/<h3>Order #(\d+)<\/h3>/',$html,$matches);
     $ids=$matches[1]; sort($ids);
-    ps_assert($ids===['15','16','17','18','19','20'],$metric.' unique assignments');
+    ps_assert($ids===['15','16','17','18','19'],$metric.' unique assignments');
     ps_assert(strpos($html,'value="2" required')!==false && strpos($html,'value="'.$metric.'" selected=')!==false,$metric.' form retention');
     ps_assert(strpos($html,'<td>7</td>')!==false,$metric.' refund quantity');
+    ps_assert(strpos($html,'<h3>Order #20</h3>')===false,$metric.' fully refunded order excluded');
 }
 ps_assert(strpos(ps_render(0,'items'),'Invalid settings.')!==false,'Invalid count rejected');
 ps_assert(strpos(ps_render(2,'invalid'),'Invalid settings.')!==false,'Invalid metric rejected');
 ps_assert($before===ps_snapshot(),'Order and inventory tables unchanged');
 wp_set_current_user(0);
 ps_assert(!current_user_can('manage_woocommerce'),'Anonymous lacks capability');
-WP_CLI::success('Integration smoke tests passed; nonce rejection and full refund exclusion require separate checks.');
+WP_CLI::success('Integration smoke tests passed; including fully refunded fixture exclusion.');
