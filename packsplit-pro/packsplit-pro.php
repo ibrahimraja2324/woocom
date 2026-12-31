@@ -2,7 +2,7 @@
 /**
  * Plugin Name: PackWorkload Pro
  * Description: Persistent packing sessions, advanced balancing and workload visualization for PackWorkload.
- * Version: 0.4.0
+ * Version: 0.4.1
  * Requires PHP: 7.4
  * License: GPL-2.0-or-later
  * Requires Plugins: packworkload
@@ -77,8 +77,9 @@ add_action('admin_init', static function() {
     }
 });
 add_action('admin_menu', static function() {
-    add_submenu_page('woocommerce', 'Packing Sessions', 'Packing Sessions', 'manage_woocommerce', 'pwpro-sessions', 'pwpro_router');
-});
+    remove_submenu_page('woocommerce', 'packsplit');
+    add_submenu_page('woocommerce', 'PackWorkload', 'PackWorkload', 'manage_woocommerce', 'pwpro-sessions', 'pwpro_router');
+}, 99);
 function pwpro_snapshot($order) {
     if (!$order || !$order->has_status('processing')) return null;
     $rows = []; $units = 0;
@@ -147,7 +148,7 @@ function pwpro_page() {
     if (!current_user_can('manage_woocommerce')) wp_die('Access denied');
     if (!function_exists('packsplit_balance') || !function_exists('wc_get_orders')) { echo '<div class="wrap"><p>PackWorkload and WooCommerce are required.</p></div>'; return; }
     $table = pwpro_table();
-    echo '<div class="wrap"><h1>Packing Sessions</h1><p>Saved assignments are separate from WooCommerce order status. Use this page for managed packing, not the free snapshot screen.</p>';
+    echo '<div class="wrap"><h1>Saved packing lists</h1><p>Review and print previously allocated orders. Packing does not change WooCommerce order status.</p>';
     if (isset($_POST['pwpro_action'])) {
         check_admin_referer('pwpro_change');
         $action = is_string($_POST['pwpro_action']) ? sanitize_key(wp_unslash($_POST['pwpro_action'])) : '';
@@ -322,6 +323,7 @@ function pwpro_router() {
     $table=pwpro_table();
     $get=static function($k){return isset($_GET[$k])&&is_string($_GET[$k])?sanitize_text_field(wp_unslash($_GET[$k])):'';};
     $view=$get('view')?:'overview';
+    if ($view==='preview') { echo '<p><a href="'.esc_url(pwpro_url()).'">Return to PackWorkload</a></p>'; packsplit_page(); return; }
     if ($view==='board') { echo '<p><a href="'.esc_url(pwpro_url()).'">Return to workspace</a></p>'; pwpro_page(); return; }
     $station=absint($get('station'));$id=absint($get('order'));$message='';
     if (isset($_POST['workspace_action'])) {
@@ -332,7 +334,7 @@ function pwpro_router() {
             $count=(int)$p('count');$result=pwpro_create($count,'items');
             if (!is_wp_error($result)&&$result>0) update_option('pwpro_station_count',$count,false);
         } elseif (in_array($action,['verify','complete','scan'],true)) {
-            $line=(int)$p('line');$quantity=$p('quantity');$revision=(int)$p('revision');
+            $line=(int)$p('line');$quantity=$p('quantity');$revision=$p('revision')===''?-1:(int)$p('revision');
             if ($action==='scan') {
                 $row=$wpdb->get_row($wpdb->prepare("SELECT * FROM $table WHERE order_id=%d",$id));
                 $snap=$row?json_decode($row->snapshot,true):null;$matches=[];
@@ -369,14 +371,15 @@ function pwpro_router() {
     $packed=(int)$wpdb->get_var("SELECT COUNT(*) FROM $table WHERE state='packed'");
     $link=static function($label,$args=[],$primary=false){return '<a class="button '.($primary?'button-primary':'').'" href="'.esc_url(pwpro_url($args)).'">'.esc_html($label).'</a>';};
     $form=static function($action,$r=null){echo '<form method="post">';wp_nonce_field('pwpro_workspace');echo '<input type="hidden" name="workspace_action" value="'.esc_attr($action).'">';if ($r) echo '<input type="hidden" name="revision" value="'.esc_attr($r->revision).'">';};
-    echo '<div class="wrap pw-workspace"><style>.pw-workspace{max-width:1400px;color:#202c3c}.pw-workspace *{box-sizing:border-box}.pw-workspace header{background:#17283e;color:white;padding:20px;border-radius:8px 8px 0 0}.pw-workspace header h1{color:white;margin:0}.pw-workspace nav{display:flex;gap:20px;flex-wrap:wrap;background:white;padding:14px 20px;border-bottom:1px solid #dbe1e8}.pw-workspace nav a{font-weight:600;text-decoration:none}.pw-workspace nav a[aria-current]{border-bottom:3px solid #2455a4}.pw-panel{background:white;border:1px solid #dbe1e8;border-radius:8px;padding:20px;margin:14px 0}.pw-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:12px}.pw-metrics strong,.pw-remaining{display:block;font-size:30px;line-height:1.2}.pw-line{display:flex;align-items:center;gap:16px;flex-wrap:wrap;padding:16px 0;border-bottom:1px solid #e1e6ec}.pw-grow{flex:1;min-width:150px}.pw-workspace .button,.pw-workspace input{min-height:44px}.pw-workspace .button{display:inline-flex;align-items:center}.pw-workspace input[type=number]{width:90px}.pw-track{display:flex;background:#edf1f5;height:30px;flex:1;min-width:120px}.pw-track span{display:grid;place-items:center;overflow:hidden}.pw-workspace progress{width:100%;accent-color:#16846c}.pw-workspace details{margin:16px 0}.pw-workspace a:focus-visible,.pw-workspace button:focus-visible{outline:3px solid #2455a4;outline-offset:2px}</style><header><h1>PackWorkload Pro</h1><p>Fulfilment workspace</p></header><nav>';
-    foreach (['overview'=>'Overview','orders'=>'Orders','packing'=>'Packing','exceptions'=>'Exceptions','history'=>'History'] as $key=>$label) echo '<a '.($view===$key?'aria-current="page"':'').' href="'.esc_url(pwpro_url(['view'=>$key])).'">'.esc_html($label).'</a>';
+    echo '<div class="wrap pw-workspace"><style>.pw-workspace{max-width:1400px;color:#202c3c}.pw-workspace *{box-sizing:border-box}.pw-workspace header{background:#17283e;color:white;padding:20px;border-radius:8px 8px 0 0}.pw-workspace header h1{color:white;margin:0}.pw-workspace nav{display:flex;gap:20px;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid #c3c4c7}.pw-workspace nav a{font-weight:600;text-decoration:none}.pw-workspace nav a[aria-current]{border-bottom:3px solid #2455a4}.pw-panel{background:white;border:1px solid #c3c4c7;padding:16px;margin:14px 0}.pw-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:12px}.pw-metrics strong,.pw-remaining{display:block;font-size:30px;line-height:1.2}.pw-line{display:flex;align-items:center;gap:16px;flex-wrap:wrap;padding:16px 0;border-bottom:1px solid #e1e6ec}.pw-grow{flex:1;min-width:150px}.pw-workspace .button,.pw-workspace input{min-height:44px}.pw-workspace .button{display:inline-flex;align-items:center}.pw-workspace input[type=number]{width:90px}.pw-track{display:flex;background:#edf1f5;height:30px;flex:1;min-width:120px}.pw-track span{display:grid;place-items:center;overflow:hidden}.pw-workspace progress{width:100%;accent-color:#16846c}.pw-workspace details{margin:16px 0}.pw-workspace a:focus-visible,.pw-workspace button:focus-visible{outline:3px solid #2455a4;outline-offset:2px}</style><h1>PackWorkload</h1><p>Assign orders and manage packing.</p><nav>';
+    foreach (['overview'=>'Overview','packing'=>'Pack orders'] as $key=>$label) echo '<a '.($view===$key?'aria-current="page"':'').' href="'.esc_url(pwpro_url(['view'=>$key])).'">'.esc_html($label).'</a>';
     echo '</nav>';
     if ($message) echo '<p role="status" class="pw-panel">'.esc_html($message).'</p>';
     if ($view==='overview') {
         echo '<h2>Fulfilment overview</h2><div class="pw-metrics">';
-        foreach (['Ready orders'=>count($active)-$blocked,'Unassigned'.($incoming===200?' (at least)':'')=>$incoming,'Need attention'=>$blocked,'Packed (all time)'=>$packed] as $label=>$n) echo '<div class="pw-panel"><strong>'.esc_html($n).'</strong>'.esc_html($label).'</div>';
+        foreach (['Ready orders'=>count($active)-$blocked,'Unassigned'.($incoming===200?' (at least)':'')=>$incoming,'Needs attention'=>$blocked,'Packed (all time)'=>$packed] as $label=>$n) echo '<div class="pw-panel"><strong>'.esc_html($n).'</strong>'.esc_html($label).'</div>';
         echo '</div>';
+        if ($blocked) echo '<div class="notice notice-warning inline"><p>'.esc_html($blocked).' orders need review. '.$link('Review affected orders',['view'=>'exceptions']).'</p></div>';
         if ($incoming) { echo '<section class="pw-panel"><h2>Allocate incoming orders</h2>'; $form('create');echo '<label>Stations <input type="number" name="count" min="1" max="20" required value="'.esc_attr(get_option('pwpro_station_count',max(1,count($loads)))).'"></label> <button class="button button-primary">Allocate by item quantity</button></form><p>Existing assignments remain unchanged. New batches are balanced independently.</p></section>'; }
         echo '<section class="pw-panel"><h2>Station workload</h2><p>Grey: verified · Blue: ready · Amber: changed order</p>';
         $max=1;foreach ($loads as $l) $max=max($max,$l[0]+$l[1]+$l[2]);
@@ -391,7 +394,7 @@ function pwpro_router() {
             foreach ([false,true] as $finished) {
                 if ($finished) echo '<details><summary>Verified products and corrections</summary>';
                 foreach ($o['rows'] as $i=>$item) {
-                    $q=(float)($v[$i]??0);$qty=(float)$item['qty'];if ($finished?$q<=0:$q>=$qty) continue;
+                    $q=(float)($v[$i]??0);$qty=(float)$item['qty'];if ($finished?$q<$qty:$q>=$qty) continue;
                     echo '<div class="pw-line"><div class="pw-grow"><strong>'.esc_html($item['name']).'</strong><p>'.esc_html($item['variation'].' · '.$item['sku']).'</p></div><strong class="pw-remaining">'.esc_html($qty-$q).'</strong>';
                     $form('verify',$r);echo '<input type="hidden" name="line" value="'.esc_attr($i).'"><label>Confirmed total <input type="number" name="quantity" min="0" max="'.esc_attr($qty).'" step="any" required value="'.esc_attr($finished?$q:$qty).'"></label> <button class="button">'.($finished?'Correct':'Confirm').'</button></form></div>';
                 }
@@ -414,5 +417,5 @@ function pwpro_router() {
         }
         if (!$shown) echo '<p>No matching orders.</p>';echo '</section>';
     }
-    echo '<p>'.$link('Saved batches and print sheets',['view'=>'board']).'</p></div>';
+    echo '<p><a href="'.esc_url(admin_url('admin.php?page=wc-orders')).'">WooCommerce Orders (HPOS)</a> · <a href="'.esc_url(admin_url('edit.php?post_type=shop_order')).'">Orders (legacy)</a></p><details><summary>Packing records and print lists</summary><p>'.$link('Saved packing lists',['view'=>'board']).' '.$link('Packed orders',['view'=>'history']).' '.$link('Read-only allocation',['view'=>'preview']).'</p></details></div>';
 }
