@@ -1,13 +1,13 @@
 <?php
 /**
- * Plugin Name: PackSplit for WooCommerce
+ * Plugin Name: RajaPack – Order Allocation for WooCommerce
  * Description: Generate balanced, printable packing assignments without modifying orders.
  * Version: 0.1.0
  * Requires PHP: 7.4
  * Author: Ibrahim Raja
  * License: GPL-2.0-or-later
  * License URI: https://www.gnu.org/licenses/gpl-2.0.html
- * Text Domain: packsplit
+ * Text Domain: rajapack
  */
 if (!defined('ABSPATH')) exit;
 
@@ -46,12 +46,12 @@ function packsplit_balance(array $orders, int $count, string $metric): array {
 }
 
 add_action('admin_menu', static function() {
-    add_submenu_page('woocommerce', 'PackSplit', 'PackSplit', 'manage_woocommerce', 'packsplit', 'packsplit_page');
+    add_submenu_page('woocommerce', 'RajaPack', 'RajaPack', 'manage_woocommerce', 'packsplit', 'packsplit_page');
 });
 
 add_action('admin_notices', static function() {
     if (!function_exists('wc_get_orders') && current_user_can('activate_plugins')) {
-        echo '<div class="notice notice-warning"><p>PackSplit requires WooCommerce.</p></div>';
+        echo '<div class="notice notice-warning"><p>RajaPack requires WooCommerce.</p></div>';
     }
 });
 
@@ -754,7 +754,7 @@ function packsplit_page() {
     echo '<div class="wrap packsplit-app">';
     echo '<header class="ps-header">';
     echo '<div>';
-    echo '<div class="ps-title-row"><h1>PackSplit</h1><span class="ps-badge">Read-Only · Max 200</span></div>';
+    echo '<div class="ps-title-row"><h1>RajaPack</h1><span class="ps-badge">Read-Only · Max 200</span></div>';
     echo '<p class="ps-lead">Generate a read-only packing snapshot of up to 200 processing orders. Do not generate overlapping batches. Check order changes and refunds before packing.</p>';
     echo '</div>';
     echo '</header>';
