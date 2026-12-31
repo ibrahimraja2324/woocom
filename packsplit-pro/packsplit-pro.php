@@ -2,7 +2,7 @@
 /**
  * Plugin Name: PackWorkload Pro
  * Description: Persistent packing sessions, advanced balancing and workload visualization for PackWorkload.
- * Version: 0.3.1
+ * Version: 0.4.0
  * Requires PHP: 7.4
  * License: GPL-2.0-or-later
  * Requires Plugins: packworkload
@@ -240,7 +240,7 @@ function pwpro_page() {
 function pwpro_url($args=[]) {
     return add_query_arg(array_merge(['page'=>'pwpro-sessions'],$args),admin_url('admin.php'));
 }
-function pwpro_router() {
+function pwpro_legacy_router() {
     if (!current_user_can('manage_woocommerce')) wp_die('Access denied');
     if (!function_exists('wc_get_orders') || !function_exists('packsplit_balance')) { echo '<div class="wrap"><h1>PackWorkload</h1><p>Activate WooCommerce and PackWorkload Free to continue.</p></div>'; return; }
     if (isset($_GET['view']) && $_GET['view']==='board') { pwpro_page(); return; }
@@ -313,4 +313,106 @@ function pwpro_router() {
         }
     }
     echo '</main><footer><a href="'.esc_url(pwpro_url()).'">Guided home / change station</a><a href="'.esc_url(pwpro_url(['view'=>'board'])).'">Supervisor operations &amp; history</a><a href="'.esc_url(admin_url('admin.php?page=packsplit')).'">Read-only allocation</a></footer></div></div>';
+}
+
+function pwpro_router() {
+    if (!current_user_can('manage_woocommerce')) wp_die('Access denied');
+    if (!function_exists('wc_get_orders') || !function_exists('packsplit_balance')) { echo '<div class="wrap"><p>WooCommerce and PackWorkload are required.</p></div>'; return; }
+    global $wpdb;
+    $table=pwpro_table();
+    $get=static function($k){return isset($_GET[$k])&&is_string($_GET[$k])?sanitize_text_field(wp_unslash($_GET[$k])):'';};
+    $view=$get('view')?:'overview';
+    if ($view==='board') { echo '<p><a href="'.esc_url(pwpro_url()).'">Return to workspace</a></p>'; pwpro_page(); return; }
+    $station=absint($get('station'));$id=absint($get('order'));$message='';
+    if (isset($_POST['workspace_action'])) {
+        check_admin_referer('pwpro_workspace');
+        $p=static function($k){return isset($_POST[$k])&&is_string($_POST[$k])?wp_unslash($_POST[$k]):'';};
+        $action=$p('workspace_action');
+        if ($action==='create') {
+            $count=(int)$p('count');$result=pwpro_create($count,'items');
+            if (!is_wp_error($result)&&$result>0) update_option('pwpro_station_count',$count,false);
+        } elseif (in_array($action,['verify','complete','scan'],true)) {
+            $line=(int)$p('line');$quantity=$p('quantity');$revision=(int)$p('revision');
+            if ($action==='scan') {
+                $row=$wpdb->get_row($wpdb->prepare("SELECT * FROM $table WHERE order_id=%d",$id));
+                $snap=$row?json_decode($row->snapshot,true):null;$matches=[];
+                foreach (($snap['rows']??[]) as $i=>$item) if ($item['sku']!==''&&$item['sku']===$p('sku')) $matches[]=$i;
+                if (count($matches)!==1) $result=new WP_Error('sku','Incorrect or ambiguous SKU.');
+                else { $line=$matches[0];$v=json_decode($row->verified??'[]',true)?:[];$quantity=(float)($v[$line]??0)+1;$result=pwpro_change($id,'verify',0,$revision,$line,$quantity); }
+            } else $result=pwpro_change($id,$action,0,$revision,$line,$quantity);
+            if ($action==='complete'&&$result===1) $id=0;
+        } else $result=new WP_Error('action','Invalid action.');
+        $message=is_wp_error($result)?$result->get_error_message():($result===1||$result>1?'Progress saved.':'No change saved. Review current work.');
+    }
+    $rows=$wpdb->get_results("SELECT * FROM $table WHERE state='pending' ORDER BY station,created,order_id");
+    if ($wpdb->last_error) { echo '<div class="wrap"><p>Unable to load assignments.</p></div>';return; }
+    $active=[];$loads=[];$blocked=0;
+    foreach ($rows as $r) {
+        $o=json_decode($r->snapshot,true);if (!is_array($o)||!isset($o['rows'],$o['items'])) continue;
+        $v=json_decode($r->verified??'[]',true)?:[];$done=array_sum($v);
+        $changed=wp_json_encode(pwpro_snapshot(wc_get_order($r->order_id)))!==$r->snapshot;
+        $active[$r->order_id]=[$r,$o,$v,$changed];
+        $s=(int)$r->station;if (!isset($loads[$s])) $loads[$s]=[0,0,0,0];
+        $loads[$s][0]+=$done;$loads[$s][$changed?2:1]+=max(0,$o['items']-$done);$loads[$s][3]++;
+        if ($changed) $blocked++;
+    }
+    $incoming=0;
+    if ($view==='overview') {
+        $page=1;do {
+            $q=wc_get_orders(['status'=>['wc-processing'],'type'=>'shop_order','limit'=>100,'page'=>$page++,'paginate'=>true]);
+            foreach ($q->orders as $order) {
+                if (!$wpdb->get_var($wpdb->prepare("SELECT order_id FROM $table WHERE order_id=%d",$order->get_id()))&&pwpro_snapshot($order)) $incoming++;
+                if ($incoming>=200) break;
+            }
+        } while ($incoming<200&&$page<=$q->max_num_pages);
+    }
+    $packed=(int)$wpdb->get_var("SELECT COUNT(*) FROM $table WHERE state='packed'");
+    $link=static function($label,$args=[],$primary=false){return '<a class="button '.($primary?'button-primary':'').'" href="'.esc_url(pwpro_url($args)).'">'.esc_html($label).'</a>';};
+    $form=static function($action,$r=null){echo '<form method="post">';wp_nonce_field('pwpro_workspace');echo '<input type="hidden" name="workspace_action" value="'.esc_attr($action).'">';if ($r) echo '<input type="hidden" name="revision" value="'.esc_attr($r->revision).'">';};
+    echo '<div class="wrap pw-workspace"><style>.pw-workspace{max-width:1400px;color:#202c3c}.pw-workspace *{box-sizing:border-box}.pw-workspace header{background:#17283e;color:white;padding:20px;border-radius:8px 8px 0 0}.pw-workspace header h1{color:white;margin:0}.pw-workspace nav{display:flex;gap:20px;flex-wrap:wrap;background:white;padding:14px 20px;border-bottom:1px solid #dbe1e8}.pw-workspace nav a{font-weight:600;text-decoration:none}.pw-workspace nav a[aria-current]{border-bottom:3px solid #2455a4}.pw-panel{background:white;border:1px solid #dbe1e8;border-radius:8px;padding:20px;margin:14px 0}.pw-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:12px}.pw-metrics strong,.pw-remaining{display:block;font-size:30px;line-height:1.2}.pw-line{display:flex;align-items:center;gap:16px;flex-wrap:wrap;padding:16px 0;border-bottom:1px solid #e1e6ec}.pw-grow{flex:1;min-width:150px}.pw-workspace .button,.pw-workspace input{min-height:44px}.pw-workspace .button{display:inline-flex;align-items:center}.pw-workspace input[type=number]{width:90px}.pw-track{display:flex;background:#edf1f5;height:30px;flex:1;min-width:120px}.pw-track span{display:grid;place-items:center;overflow:hidden}.pw-workspace progress{width:100%;accent-color:#16846c}.pw-workspace details{margin:16px 0}.pw-workspace a:focus-visible,.pw-workspace button:focus-visible{outline:3px solid #2455a4;outline-offset:2px}</style><header><h1>PackWorkload Pro</h1><p>Fulfilment workspace</p></header><nav>';
+    foreach (['overview'=>'Overview','orders'=>'Orders','packing'=>'Packing','exceptions'=>'Exceptions','history'=>'History'] as $key=>$label) echo '<a '.($view===$key?'aria-current="page"':'').' href="'.esc_url(pwpro_url(['view'=>$key])).'">'.esc_html($label).'</a>';
+    echo '</nav>';
+    if ($message) echo '<p role="status" class="pw-panel">'.esc_html($message).'</p>';
+    if ($view==='overview') {
+        echo '<h2>Fulfilment overview</h2><div class="pw-metrics">';
+        foreach (['Ready orders'=>count($active)-$blocked,'Unassigned'.($incoming===200?' (at least)':'')=>$incoming,'Need attention'=>$blocked,'Packed (all time)'=>$packed] as $label=>$n) echo '<div class="pw-panel"><strong>'.esc_html($n).'</strong>'.esc_html($label).'</div>';
+        echo '</div>';
+        if ($incoming) { echo '<section class="pw-panel"><h2>Allocate incoming orders</h2>'; $form('create');echo '<label>Stations <input type="number" name="count" min="1" max="20" required value="'.esc_attr(get_option('pwpro_station_count',max(1,count($loads)))).'"></label> <button class="button button-primary">Allocate by item quantity</button></form><p>Existing assignments remain unchanged. New batches are balanced independently.</p></section>'; }
+        echo '<section class="pw-panel"><h2>Station workload</h2><p>Grey: verified · Blue: ready · Amber: changed order</p>';
+        $max=1;foreach ($loads as $l) $max=max($max,$l[0]+$l[1]+$l[2]);
+        foreach ($loads as $s=>$l) {echo '<div class="pw-line"><strong>Station '.esc_html($s).'</strong><div class="pw-track">';foreach (['#cbd5e1','#315da8','#ad661c'] as $i=>$color) if ($l[$i]>0) echo '<span style="width:'.esc_attr(100*$l[$i]/$max).'%;background:'.$color.';color:'.($i?'white':'#202c3c').'">'.esc_html($l[$i]).'</span>';echo '</div><span>'.esc_html($l[1]).' ready · '.esc_html($l[2]).' blocked</span>'.$link('Open station',['view'=>'packing','station'=>$s]).'</div>';}
+        if (!$loads) echo '<p>No outstanding assignments.</p>';echo '</section>';
+    } elseif ($view==='packing'&&$id&&isset($active[$id])) {
+        [$r,$o,$v,$changed]=$active[$id];$station=(int)$r->station;
+        echo '<section class="pw-panel"><p>Station '.esc_html($station).' · '.$link('Change order',['view'=>'packing','station'=>$station]).'</p><h2>Order #'.esc_html($o['number']).'</h2><strong class="pw-remaining">'.esc_html(max(0,$o['items']-array_sum($v))).' units remaining</strong><progress max="'.esc_attr($o['items']).'" value="'.esc_attr(array_sum($v)).'"></progress>';
+        if ($changed) echo '<p>Order changed. Packing is blocked until reviewed.</p>';
+        else {
+            $form('scan',$r);echo '<label>Product SKU <input name="sku" required autocomplete="off"></label> <button class="button">Verify one unit</button></form><h3>Remaining products</h3>';
+            foreach ([false,true] as $finished) {
+                if ($finished) echo '<details><summary>Verified products and corrections</summary>';
+                foreach ($o['rows'] as $i=>$item) {
+                    $q=(float)($v[$i]??0);$qty=(float)$item['qty'];if ($finished?$q<=0:$q>=$qty) continue;
+                    echo '<div class="pw-line"><div class="pw-grow"><strong>'.esc_html($item['name']).'</strong><p>'.esc_html($item['variation'].' · '.$item['sku']).'</p></div><strong class="pw-remaining">'.esc_html($qty-$q).'</strong>';
+                    $form('verify',$r);echo '<input type="hidden" name="line" value="'.esc_attr($i).'"><label>Confirmed total <input type="number" name="quantity" min="0" max="'.esc_attr($qty).'" step="any" required value="'.esc_attr($finished?$q:$qty).'"></label> <button class="button">'.($finished?'Correct':'Confirm').'</button></form></div>';
+                }
+                if ($finished) echo '</details>';
+            }
+            $all=true;foreach ($o['rows'] as $i=>$item) if ((float)($v[$i]??0)!==(float)$item['qty']) $all=false;
+            if ($all) {$form('complete',$r);echo '<button class="button button-primary">Complete order</button></form>';}
+        }
+        echo '</section>';
+    } elseif ($view==='history') {
+        echo '<section class="pw-panel"><h2>Completed assignments</h2><p>Most recent 100 by assignment creation time, not completion time.</p>';
+        foreach ($wpdb->get_results("SELECT * FROM $table WHERE state='packed' ORDER BY created DESC,order_id DESC LIMIT 100") as $r) {$o=json_decode($r->snapshot,true);echo '<div class="pw-line">Order #'.esc_html($o['number']??$r->order_id).' · Station '.esc_html($r->station).' · Packed</div>';}echo '</section>';
+    } else {
+        echo '<section class="pw-panel"><h2>'.esc_html($view==='exceptions'?'Changed orders':($view==='packing'?'Identify the physical order':'Assigned orders')).'</h2>';
+        if ($view==='packing') {echo '<p>Select the order matching your physical packing slip.</p>';foreach ($loads as $s=>$l) echo $link('Station '.$s,['view'=>'packing','station'=>$s]).' ';}
+        $shown=0;
+        foreach ($active as $oid=>[$r,$o,$v,$changed]) {
+            if ($view==='exceptions'&&!$changed||$view==='packing'&&($changed||($station&&$station!=(int)$r->station))) continue;
+            $shown++;echo '<div class="pw-line"><div class="pw-grow"><strong>Order #'.esc_html($o['number']).'</strong><p>Station '.esc_html($r->station).' · '.esc_html($o['items']-array_sum($v)).' remaining · '.($changed?'Needs review':'Ready').'</p></div>'.$link($changed?'Review':'Open order',['view'=>'packing','station'=>$r->station,'order'=>$oid]).'</div>';
+        }
+        if (!$shown) echo '<p>No matching orders.</p>';echo '</section>';
+    }
+    echo '<p>'.$link('Saved batches and print sheets',['view'=>'board']).'</p></div>';
 }
