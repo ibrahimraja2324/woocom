@@ -1,0 +1,25 @@
+PackSplit for WooCommerce
+Version 0.1.0
+
+Generate balanced printable packing assignments for 1–20 packing stations.
+
+INSTALLATION
+1. Back up your WordPress site and test on staging first.
+2. In WordPress, open Plugins > Add New > Upload Plugin.
+3. Upload the PackSplit ZIP and activate it. WooCommerce must be active to use PackSplit.
+4. Open WooCommerce > PackSplit using an account with manage_woocommerce permission.
+
+USAGE
+Choose the number of packers and balance by orders, item quantities or order lines. Generate assignments and review the workload map. Print the sheets and distribute one assignment to each packer. Disable browser print headers and footers if desired.
+
+LIMITATIONS
+This release reads processing orders, up to 200 per generation. It does not reserve orders, save assignments, track completion, change order statuses or update inventory. Separate generations may contain the same orders: coordinate print runs manually and check for changes or refunds before packing. Printed sheets are snapshots, not live records. Allocation is heuristic, not guaranteed optimal. Missing identifiers require manual checking. No customer names, addresses or prices are included in the packing sheets.
+
+COMPATIBILITY
+Development integration environment: PHP 8.3, WooCommerce 11.4.2. Both HPOS and legacy order storage were exercised during development. Test your own configuration before production use. PHP 7.4 is the declared code minimum, not a verified compatibility claim. Use a currently supported PHP version.
+
+PRIVACY
+No mandatory external service or licence server. PackSplit reads WooCommerce data locally and does not persist packing assignments.
+
+SUPPORT
+Include plugin, WordPress, WooCommerce and PHP versions and reproducible steps when reporting a problem. Do not include customer personal data or credentials. No guaranteed response time or bespoke development is included. Applicable consumer rights are unaffected.
