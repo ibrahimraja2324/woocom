@@ -23,3 +23,5 @@ No mandatory external service or licence server. PackSplit reads WooCommerce dat
 
 SUPPORT
 Include plugin, WordPress, WooCommerce and PHP versions and reproducible steps when reporting a problem. Do not include customer personal data or credentials. No guaranteed response time or bespoke development is included. Applicable consumer rights are unaffected.
+
+PackSplit is licensed under GPL-2.0-or-later.
