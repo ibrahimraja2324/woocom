@@ -1,10 +1,16 @@
 <?php
 define('ABSPATH', __DIR__);
 function add_action(...$args) {}
+function add_filter($tag,$fn,$priority=10,$accepted=1) { $GLOBALS['ps_filters'][$tag][] = [$fn,$accepted]; }
+function apply_filters($tag,$value,...$args) { foreach ($GLOBALS['ps_filters'][$tag] ?? [] as [$fn,$n]) $value=$fn(...array_slice(array_merge([$value],$args),0,$n)); return $value; }
 require __DIR__.'/../packsplit/packsplit.php';
 function check($ok,$message) { if (!$ok) throw new RuntimeException($message); }
 $orders=[];
 foreach ([9,8,7,6,5,4,3,2,1] as $i=>$n) $orders[]=['id'=>$i+1,'items'=>$n,'lines'=>($i%3)+1];
+check(array_keys(packsplit_metrics())===['orders'],'free metrics');
+check(array_column(packsplit_balance($orders,3,'orders'),'load')===[3,3,3],'free balance');
+try { packsplit_balance($orders,2,'items'); throw new RuntimeException('free accepted premium metric'); } catch (InvalidArgumentException $e) {}
+require __DIR__.'/../packsplit-pro/packsplit-pro.php';
 foreach (['orders','items','lines'] as $metric) {
  foreach ([1,2,4,20] as $count) {
   $bins=packsplit_balance($orders,$count,$metric);
