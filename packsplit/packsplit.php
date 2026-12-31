@@ -4,6 +4,10 @@
  * Description: Generate balanced, printable packing assignments without modifying orders.
  * Version: 0.1.0
  * Requires PHP: 7.4
+ * Author: Ibrahim Raja
+ * License: GPL-2.0-or-later
+ * License URI: https://www.gnu.org/licenses/gpl-2.0.html
+ * Text Domain: packsplit
  */
 if (!defined('ABSPATH')) exit;
 
@@ -757,9 +761,9 @@ function packsplit_page() {
     $valid = true;
 
     if ($submitted) {
-        $raw = $_POST['packers'] ?? null;
-        $choice = $_POST['metric'] ?? null;
-        $parsed = is_string($raw) ? filter_var(wp_unslash($raw), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 20]]) : false;
+        $raw = isset($_POST['packers']) && is_string($_POST['packers']) ? sanitize_text_field(wp_unslash($_POST['packers'])) : null;
+        $choice = isset($_POST['metric']) && is_string($_POST['metric']) ? sanitize_text_field(wp_unslash($_POST['metric'])) : null;
+        $parsed = is_string($raw) ? filter_var($raw, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 20]]) : false;
         $valid = $parsed !== false && is_string($choice) && in_array($choice, ['items', 'orders', 'lines'], true);
         if ($valid) {
             $count = $parsed;
@@ -886,12 +890,12 @@ function packsplit_page() {
     foreach ($bins as $i => $bin) {
         $color = $i % 2 === 0 ? 'blue' : 'teal';
         $pct = $maxLoad > 0 ? 100 * $bin['load'] / $maxLoad : 0;
-        echo '<a class="ps-scale-row ps-station--' . $color . '" href="#packsplit-packer-' . esc_attr($i + 1) . '"><span>P' . esc_html($i + 1) . '</span><span class="ps-scale-track"><span style="width:' . esc_attr($pct) . '%"></span></span><strong>' . esc_html($bin['load']) . '</strong></a>';
+        echo '<a class="ps-scale-row ps-station--' . esc_attr($color) . '" href="#packsplit-packer-' . esc_attr($i + 1) . '"><span>P' . esc_html($i + 1) . '</span><span class="ps-scale-track"><span style="width:' . esc_attr($pct) . '%"></span></span><strong>' . esc_html($bin['load']) . '</strong></a>';
     }
     echo '</div><div class="ps-floor-map">';
     foreach ($bins as $i => $bin) {
         $color = $i % 2 === 0 ? 'blue' : 'teal';
-        echo '<div class="ps-station ps-station--' . $color . '">';
+        echo '<div class="ps-station ps-station--' . esc_attr($color) . '">';
         echo '<a class="ps-station-title" href="#packsplit-packer-' . esc_attr($i + 1) . '">Station ' . esc_html($i + 1) . '<strong>' . esc_html($bin['load']) . ' ' . esc_html($metricLabel) . '</strong></a>';
         echo '<div class="ps-parcels">';
         foreach ($bin['orders'] as $o) {
@@ -925,8 +929,8 @@ function packsplit_page() {
                 foreach ($o['rows'] as $row) {
                     $hasSku = $row['sku'] !== '';
                     $skuText = $hasSku ? $row['sku'] : 'Missing SKU';
-                    $rowClass = $hasSku ? '' : ' class="ps-row-missing-sku"';
-                    echo '<tr' . $rowClass . '>'
+                    $rowClass = $hasSku ? '' : 'ps-row-missing-sku';
+                    echo '<tr class="' . esc_attr($rowClass) . '">'
                         . '<td>' . esc_html($row['name'] . ($row['variation'] !== '' ? ' ' . $row['variation'] : '')) . '</td>'
                         . '<td>' . esc_html($skuText) . '</td>'
                         . '<td>' . esc_html($row['qty']) . '</td>'
