@@ -30,3 +30,33 @@ Preserve zero upfront expenditure, privacy, security and current read-only imple
 - ORD-010 — Keep each customer order assigned to one packer.
 
 Implementation phases and persistence architecture remain undecided. Configurable statuses must not bypass eligibility or refund checks.
+
+## Approved allocation and batch management
+
+- ALC-001 Existing metrics plus configurable estimated effort
+- ALC-002 Deterministic constraint-aware allocation with bounded optimisation
+- ALC-003 Equal capacity by default with configurable relative capacity
+- ALC-004 Move whole orders between packers and recalculate loads
+- ALC-005 Optional product, priority and packer eligibility constraints
+- ALC-006 Preserve confirmed assignments and explicitly reallocate affected work
+- ALC-007 Show workload, imbalance, allocation metric and constraint conflicts
+- ALC-008 Individual stations with optional teams and zones
+- BAT-001 Persistent customer-hosted batches with unique identities
+- BAT-002 Draft, active, completed and cancelled states
+- BAT-003 Prevent the same order entering multiple active batches
+- BAT-004 Detect changed, cancelled and refunded orders and flag affected assignments
+- BAT-005 Resume active batches after browser or server restart
+- BAT-006 Multiple non-overlapping active batches
+- BAT-007 Searchable history with configurable retention and deletion
+- BAT-008 Never automatically modify WooCommerce order status
+- BAT-009 Preview, adjust and explicitly confirm before activation
+- BAT-010 Release outstanding assignments and retain permitted audit history
+
+Research requirement: each subsequent domain must examine current competitors, operational evidence, customer-originated problems and relevant implementation practices before recommendations; distinguish vendor claims from independent evidence. Plain-text approval, no reliance on interactive buttons.
+
+### Picking research baseline (2026-12-31)
+- https://woocommerce.com/products/picklist/ — direct competitor advertises $129/year, 100+ active installs, 13 reviews; live picking, batch picking, packing, scanning and roles. No verified sales or unmet demand.
+- https://woocommerce.com/document/woo-picklist/ — separate picking and packing, quantity confirmation and batch recovery.
+- https://woocommerce.com/products/pickscan/ — scan verification and tiered subscription, including free limited plan.
+- https://www.shiphero.com/software-features/picking-methods — different picking methods by order mix, tote verification and location routing.
+- https://www.odoo.com/documentation/master/applications/inventory_and_mrp/inventory/shipping_receiving/picking_methods/wave.html — consolidated picking and sorting handoff.
