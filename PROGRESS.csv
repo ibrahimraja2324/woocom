@@ -1,8 +1,8 @@
 ID,Requirement,Dependencies,Acceptance,Implementation,Verification,Evidence,Blocker
 PS-001,Read bounded processing orders,,200 maximum and overflow visible,implemented,pending,89fb2ff2,Integration
-PS-002,Select packers and metric,,Reject invalid values,implemented,pending,89fb2ff2,Tests
-PS-003,Deterministic balancing,PS-002,Correct loads and stable ties,implemented,pending,89fb2ff2,Tests
-PS-004,Unique eligible orders,PS-001;PS-003,No duplicate assignments and net quantities,implemented,pending,89fb2ff2,Tests
+PS-002,Select packers and metric,,Reject invalid values,implemented,partial,CLI 17 scenarios passed,Integration
+PS-003,Deterministic balancing,PS-002,Correct loads and stable ties,implemented,passed,CLI 17 scenarios passed,
+PS-004,Unique eligible orders,PS-001;PS-003,No duplicate assignments and net quantities,implemented,partial,CLI unique coverage passed,Refund integration
 PS-005,Printable sheets,PS-004,No customer details or prices,implemented,pending,89fb2ff2,Browser print
 PS-006,Read-only security,,Capability and nonce and zero writes,implemented,pending,89fb2ff2,Integration
 PS-007,Compatibility,PS-001,Safe activation and HPOS plus legacy,pending,pending,,Integration
