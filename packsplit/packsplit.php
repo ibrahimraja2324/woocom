@@ -662,6 +662,32 @@ function packsplit_render_styles(): void {
         font-weight: 700 !important;
     }
 }
+
+/* Screen refinement: distinct operational hierarchy, without affecting paper output. */
+@media screen {
+    .packsplit-app .ps-header { background:#17243a; color:white; padding:24px; border:0; margin-bottom:16px; }
+    .packsplit-app .ps-header h1 { color:white; font-size:32px; }
+    .packsplit-app .ps-header .ps-lead { color:#d1d9e6; font-size:13px; max-width:90ch; }
+    .packsplit-app .ps-header .ps-badge { background:transparent; color:#d1d9e6; border-color:#64748b; }
+    .packsplit-app .ps-overview.packsplit-controls { display:block; padding:20px; border:1px solid var(--ps-line); }
+    .packsplit-app .ps-load-grid { grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:16px; }
+    .packsplit-app .ps-overview-title { font-size:14px; color:var(--ps-ink); }
+    .packsplit-app .ps-load-name { font-size:15px; }
+    .packsplit-app .ps-load-val { font-size:13px; }
+    .packsplit-app .ps-bar-track { height:10px; background:#e4e8ef; }
+    .packsplit-app .ps-summary-text { font-size:13px; }
+    .packsplit-app .ps-print-action { display:flex; justify-content:flex-end; border:0; background:transparent; padding:0; margin:0 0 12px; }
+    .packsplit-app .ps-print-action button { background:#17243a; color:white; padding:0 20px; }
+    .packsplit-app .packsplit-sheet { border-top:4px solid #17243a; }
+    .packsplit-app .packsplit-sheet h2 { font-size:21px; }
+    .packsplit-app .ps-table th:nth-child(n) { font-size:11px; font-weight:600; }
+    .packsplit-app .ps-table td { font-size:14px; }
+    .packsplit-app .ps-table td:nth-child(3) { font-size:18px; }
+    .packsplit-app .ps-order-meta,.packsplit-app .ps-sheet-meta { font-size:12px; }
+    .packsplit-app .ps-order-head { background:#f0f3f7; padding:10px 8px; border-bottom:1px solid #d6dce5; }
+    .packsplit-app .ps-field select { height:auto; min-height:34px; line-height:1.5; }
+}
+
 </style>
     <?php
 }
@@ -805,7 +831,7 @@ function packsplit_page() {
         return;
     }
 
-    echo '<div class="packsplit-controls ps-actions"><button type="button" class="ps-btn-secondary" onclick="window.print()">Print Sheets</button></div>';
+    echo '<div class="packsplit-controls ps-actions ps-print-action"><button type="button" class="ps-btn-secondary" onclick="window.print()">Print Sheets</button></div>';
     $loads = array_column($bins, 'load');
     $maxLoad = max($loads);
     $minLoad = min($loads);
