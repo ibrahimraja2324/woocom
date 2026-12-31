@@ -6,6 +6,11 @@
  * Requires PHP: 7.4
  */
 if (!defined('ABSPATH')) exit;
+add_action('before_woocommerce_init', static function() {
+    if (class_exists(\Automattic\WooCommerce\Utilities\FeaturesUtil::class)) {
+        \Automattic\WooCommerce\Utilities\FeaturesUtil::declare_compatibility('custom_order_tables', __FILE__, true);
+    }
+});
 function packsplit_balance(array $orders, int $count, string $metric): array {
     if ($count < 1 || $count > 20 || !in_array($metric, ['orders','items','lines'], true)) throw new InvalidArgumentException('Invalid settings');
     $weight = static function($o) use ($metric) { return $metric === 'orders' ? 1 : $o[$metric]; };
