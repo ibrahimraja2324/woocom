@@ -22,8 +22,11 @@ function ps_snapshot() {
     return hash('sha256',serialize($out));
 }
 $before=ps_snapshot();
-foreach (['items','orders','lines'] as $metric) {
+$pro = is_plugin_active('packsplit-pro/packsplit-pro.php');
+ps_assert(array_keys(packsplit_metrics()) === ($pro ? ['orders','items','lines'] : ['orders']), 'Edition metrics');
+foreach (array_keys(packsplit_metrics()) as $metric) {
     $html=ps_render(2,$metric);
+    ps_assert((strpos($html,'Allocation map')!==false)===$pro,'Edition map');
     ps_assert(strpos($html,'5 eligible orders; 1 excluded; 0 outside')!==false,$metric.' eligible orders');
     preg_match_all('/<h3>Order #(\d+)<\/h3>/',$html,$matches);
     $ids=$matches[1]; sort($ids);
@@ -32,7 +35,7 @@ foreach (['items','orders','lines'] as $metric) {
     ps_assert(strpos($html,'<td>7</td>')!==false,$metric.' refund quantity');
     ps_assert(strpos($html,'<h3>Order #20</h3>')===false,$metric.' fully refunded order excluded');
 }
-ps_assert(strpos(ps_render(0,'items'),'Invalid settings.')!==false,'Invalid count rejected');
+ps_assert(strpos(ps_render(0,'orders'),'Invalid settings.')!==false,'Invalid count rejected');
 ps_assert(strpos(ps_render(2,'invalid'),'Invalid settings.')!==false,'Invalid metric rejected');
 ps_assert($before===ps_snapshot(),'Order and inventory tables unchanged');
 wp_set_current_user(0);
