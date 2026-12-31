@@ -2,7 +2,7 @@
 /**
  * Plugin Name: PackWorkload Pro
  * Description: Persistent packing sessions, advanced balancing and workload visualization for PackWorkload.
- * Version: 0.2.0
+ * Version: 0.2.1
  * Requires PHP: 7.4
  * License: GPL-2.0-or-later
  * Requires Plugins: packworkload
@@ -134,25 +134,71 @@ function pwpro_page() {
         $result = $action==='create' ? pwpro_create($int('count'),$metric) : pwpro_change($int('order_id'),$action,$int('station'));
         echo '<p role="status">'.esc_html(is_wp_error($result) ? $result->get_error_message() : ($result===false ? 'Database operation failed.' : 'Rows changed: '.$result)).'</p>';
     }
-    echo '<form method="post">';
-    wp_nonce_field('pwpro_change');
-    echo '<label>Stations <input type="number" name="count" min="1" max="20" value="4" required></label> <select name="metric"><option value="orders">Orders</option><option value="items">Items</option><option value="lines">Lines</option></select> <button class="button button-primary" name="pwpro_action" value="create">Create saved batch</button></form>';
-    $rows = $wpdb->get_results("SELECT * FROM $table WHERE state='pending' ORDER BY created,batch,station,order_id LIMIT 200");
-    $pending = $wpdb->get_var("SELECT COUNT(*) FROM $table WHERE state='pending'");
-    $packed = $wpdb->get_var("SELECT COUNT(*) FROM $table WHERE state='packed'");
-    echo '<h2>'.esc_html($pending).' outstanding / '.esc_html($packed).' packed</h2><p>Showing up to 200 outstanding assignments.</p>';
+    $count = isset($_POST['count']) && is_string($_POST['count']) ? max(1,min(20,absint($_POST['count']))) : 4;
+    $metric = isset($_POST['metric']) && is_string($_POST['metric']) ? sanitize_key(wp_unslash($_POST['metric'])) : 'items';
+    $batch = isset($_GET['batch']) && is_string($_GET['batch']) ? sanitize_text_field(wp_unslash($_GET['batch'])) : '';
+    $batches = $wpdb->get_results("SELECT batch, MIN(created) AS created, COUNT(*) AS total FROM $table GROUP BY batch ORDER BY created DESC,batch DESC LIMIT 100");
+    if (!$batch && $batches) $batch = $batches[0]->batch;
+    $rows = $wpdb->get_results($wpdb->prepare("SELECT * FROM $table WHERE batch=%s ORDER BY station,order_id",$batch));
+    $stations = []; $pending=0; $packed=0; $units=0;
     foreach ($rows as $row) {
         $o = json_decode($row->snapshot,true);
-        $changed = wp_json_encode(pwpro_snapshot(wc_get_order($row->order_id))) !== $row->snapshot;
-        echo '<section style="background:white;padding:12px;margin:10px 0"><h3>Station '.esc_html($row->station).' — Order #'.esc_html($o['number']).'</h3><p>Batch '.esc_html($row->batch).'</p>';
-        if ($changed) echo '<p><strong>Order changed. Do not pack from this snapshot. Review and release if appropriate.</strong></p>';
-        echo '<ul>';
-        foreach ($o['rows'] as $item) echo '<li>'.esc_html($item['qty'].' × '.$item['name'].' '.$item['variation'].' — '.$item['sku']).'</li>';
-        echo '</ul><form method="post">';
-        wp_nonce_field('pwpro_change');
-        echo '<input type="hidden" name="order_id" value="'.esc_attr($row->order_id).'">';
-        if (!$changed) echo '<button class="button button-primary" name="pwpro_action" value="complete">Mark packed</button> ';
-        echo '<label>Station <input type="number" name="station" min="1" max="20" value="'.esc_attr($row->station).'"></label> <button class="button" name="pwpro_action" value="move">Reassign</button> <button class="button" name="pwpro_action" value="release">Release unfinished assignment</button></form></section>';
+        if (!is_array($o)) continue;
+        $stations[$row->station][] = [$row,$o];
+        $units += $o['items'];
+        if ($row->state==='packed') $packed++; else $pending++;
     }
-    echo '</div>';
+    $total=$pending+$packed;
+    echo '<style>
+    .pw-board{--ink:#17243a;--line:#dce3ed;color:var(--ink);max-width:1500px}
+    .pw-board *{box-sizing:border-box}.pw-hero{background:#17243a;color:white;padding:22px 26px;border-radius:8px 8px 0 0;display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap}
+    .pw-hero h2{color:white;font-size:25px;margin:0}.pw-hero p{color:#cbd5e1;margin:6px 0 0}.pw-kpis{display:grid;grid-template-columns:repeat(4,1fr);background:white;border:1px solid var(--line)}
+    .pw-kpis div{padding:18px;border-right:1px solid var(--line)}.pw-kpis strong{display:block;font-size:30px;line-height:1.2}.pw-kpis small{color:#526174;text-transform:uppercase;letter-spacing:.08em}
+    .pw-tools{display:flex;align-items:end;flex-wrap:wrap;gap:12px;padding:16px;background:white;border:1px solid var(--line);margin:12px 0}.pw-tools label{display:grid;gap:5px;font-weight:600}
+    .pw-map{background:white;padding:18px;border:1px solid var(--line);margin-bottom:14px}.pw-map h2{margin:0 0 14px}.pw-lane{display:grid;grid-template-columns:100px minmax(0,1fr) 100px;gap:12px;align-items:center;margin:9px 0}.pw-track{display:flex;height:28px;background:#edf1f6;gap:2px}.pw-tile{min-width:0;overflow:hidden;text-align:center;line-height:28px;background:#254fc4;color:white;text-decoration:none;font-size:11px}.pw-tile.done{background:#087d79}.pw-tile:focus,.pw-tile:hover{color:white;outline:2px solid #17243a}
+    .pw-station{background:white;border:1px solid var(--line);border-top:4px solid #254fc4;margin:14px 0;padding:16px}.pw-station:nth-of-type(even){border-top-color:#087d79}.pw-station h2{margin:0}.pw-station-head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px}.pw-progress{width:180px;max-width:100%;accent-color:#087d79}
+    .pw-board table{width:100%;border-collapse:collapse}.pw-board th{text-align:left;background:#f1f4f8;font-size:11px;text-transform:uppercase;letter-spacing:.05em}.pw-board td,.pw-board th{padding:10px;border-bottom:1px solid var(--line);vertical-align:top}.pw-board td ul{margin:0}.pw-board td form{display:flex;flex-wrap:wrap;gap:5px;align-items:center}.pw-board input[type=number]{width:65px}.pw-state{font-weight:600}.pw-done{color:#087d79}.pw-warn{color:#9a3412}.pw-scroll{overflow-x:auto}.pw-board a:focus-visible,.pw-board button:focus-visible{outline:3px solid #254fc4;outline-offset:2px}
+    @media(max-width:700px){.pw-kpis{grid-template-columns:repeat(2,1fr)}.pw-lane{grid-template-columns:65px minmax(0,1fr) 65px}.pw-board td,.pw-board th{padding:7px}}
+    @media print{#adminmenumain,#wpadminbar,#wpfooter,.pw-tools,.pw-actions,.pw-hero button,.pw-map{display:none!important}#wpcontent{margin:0!important}.pw-station{break-before:page;border:0}.pw-station:first-of-type{break-before:auto}.pw-board td,.pw-board th{color:black!important}.pw-board tr{break-inside:avoid}}
+    </style><div class="pw-board"><header class="pw-hero"><div><h2>PackWorkload / Operations</h2><p>Saved batches · Station workload · Packing progress</p></div><button class="button" onclick="window.print()">Print saved sheets</button></header>';
+    echo '<div class="pw-kpis"><div><small>Outstanding</small><strong>'.esc_html($pending).'</strong></div><div><small>Packed</small><strong>'.esc_html($packed).'</strong></div><div><small>Assigned units</small><strong>'.esc_html($units).'</strong></div><div><small>Completion</small><strong>'.esc_html($total ? round(100*$packed/$total) : 0).'%</strong></div></div>';
+    echo '<form method="post" class="pw-tools">';
+    wp_nonce_field('pwpro_change');
+    echo '<label>Stations<input type="number" name="count" min="1" max="20" value="'.esc_attr($count).'" required></label><label>Balance by<select name="metric">';
+    foreach (['orders'=>'Orders','items'=>'Items','lines'=>'Order lines'] as $key=>$label) echo '<option value="'.esc_attr($key).'"'.selected($metric,$key,false).'>'.esc_html($label).'</option>';
+    echo '</select></label><button class="button button-primary" name="pwpro_action" value="create">Create saved batch</button></form>';
+    echo '<form method="get" class="pw-tools"><input type="hidden" name="page" value="pwpro-sessions"><label>Saved batch<select name="batch">';
+    foreach ($batches as $b) echo '<option value="'.esc_attr($b->batch).'"'.selected($batch,$b->batch,false).'>'.esc_html($b->created.' UTC · '.$b->total.' orders · '.substr($b->batch,0,8)).'</option>';
+    echo '</select></label><button class="button">View batch</button></form>';
+    $max=1;
+    foreach ($stations as $entries) $max=max($max,array_sum(array_map(static function($e){return $e[1]['items'];},$entries)));
+    echo '<section class="pw-map"><h2>Station workload</h2><p>Tile width = assigned units on a common scale. Blue: outstanding. Teal: packed.</p>';
+    foreach ($stations as $station=>$entries) {
+        $load=array_sum(array_map(static function($e){return $e[1]['items'];},$entries));
+        echo '<div class="pw-lane"><strong>Station '.esc_html($station).'</strong><div class="pw-track">';
+        foreach ($entries as $e) { [$row,$o]=$e; echo '<a class="pw-tile '.($row->state==='packed'?'done':'').'" style="flex:0 0 '.esc_attr(100*$o['items']/$max).'%" href="#pw-order-'.esc_attr($row->order_id).'" aria-label="'.esc_attr('Order '.$o['number'].', '.$o['items'].' units, '.$row->state).'">#'.esc_html($o['number']).'</a>'; }
+        echo '</div><span>'.esc_html($load).' units</span></div>';
+    }
+    echo '</section>';
+    foreach ($stations as $station=>$entries) {
+        $done=count(array_filter($entries,static function($e){return $e[0]->state==='packed';}));
+        echo '<section class="pw-station"><div class="pw-station-head"><h2>Station '.esc_html($station).'</h2><div><progress class="pw-progress" aria-label="Station completion" max="'.esc_attr(count($entries)).'" value="'.esc_attr($done).'"></progress> '.esc_html($done.'/'.count($entries)).' packed</div></div><div class="pw-scroll"><table><thead><tr><th>Order</th><th>Products / SKU</th><th>Status</th><th class="pw-actions">Actions</th></tr></thead><tbody>';
+        foreach ($entries as $e) {
+            [$row,$o]=$e;
+            $changed=$row->state==='pending' && wp_json_encode(pwpro_snapshot(wc_get_order($row->order_id)))!==$row->snapshot;
+            echo '<tr id="pw-order-'.esc_attr($row->order_id).'"><td><strong>#'.esc_html($o['number']).'</strong><br>'.esc_html($o['items']).' units</td><td><ul>';
+            foreach ($o['rows'] as $item) echo '<li><strong>'.esc_html($item['qty']).' ×</strong> '.esc_html($item['name'].' '.$item['variation']).'<br><small>'.esc_html($item['sku'] ?: 'Missing SKU').'</small></li>';
+            echo '</ul></td><td class="pw-state '.($changed?'pw-warn':($row->state==='packed'?'pw-done':'')).'">'.esc_html($changed?'Changed — review':($row->state==='packed'?'Packed':'Outstanding')).'</td><td class="pw-actions">';
+            if ($row->state==='pending') {
+                echo '<form method="post">'; wp_nonce_field('pwpro_change');
+                echo '<input type="hidden" name="order_id" value="'.esc_attr($row->order_id).'">';
+                if (!$changed) echo '<button class="button button-primary" name="pwpro_action" value="complete">Mark packed</button>';
+                echo '<input aria-label="Destination station" type="number" name="station" min="1" max="20" value="'.esc_attr($station).'"><button class="button" name="pwpro_action" value="move">Move</button><button class="button" name="pwpro_action" value="release">Release</button></form>';
+            }
+            echo '</td></tr>';
+        }
+        echo '</tbody></table></div></section>';
+    }
+    if (!$rows) echo '<p>No saved assignments in this batch. Create a batch to begin.</p>';
+    echo '</div></div>';
 }
