@@ -688,6 +688,24 @@ function packsplit_render_styles(): void {
     .packsplit-app .ps-field select { height:auto; min-height:34px; line-height:1.5; }
 }
 
+@media screen {
+.packsplit-app .ps-floor-stats {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1px;background:#435168;margin:-20px -20px 20px;color:#d1d9e6;}
+.packsplit-app .ps-floor-stats div {background:#17243a;padding:18px;display:flex;flex-direction:column;gap:6px;font-size:12px;text-transform:uppercase;letter-spacing:.08em;}
+.packsplit-app .ps-floor-stats strong {font-size:32px;line-height:1;color:white;font-variant-numeric:tabular-nums;}
+.packsplit-app .ps-floor-map {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:12px;}
+.packsplit-app .ps-station {--station:#254fc4;--parcel:#e8eefc;min-width:0;}
+.packsplit-app .ps-station--teal {--station:#087d79;--parcel:#e2f2ef;}
+.packsplit-app .ps-station-title {display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;background:var(--station);color:white;padding:10px;text-decoration:none;font-size:13px;}
+.packsplit-app .ps-parcels {display:flex;flex-wrap:wrap;gap:4px;padding-top:4px;}
+.packsplit-app .ps-parcel {flex-basis:0;min-width:68px;max-width:100%;overflow-wrap:anywhere;background:var(--parcel);border-top:3px solid var(--station);color:#17243a;text-decoration:none;display:flex;flex-direction:column;align-items:center;gap:5px;padding:10px 5px;}
+.packsplit-app .ps-parcel strong {font-size:24px;line-height:1.2;}
+.packsplit-app .ps-parcel small,.packsplit-app .ps-parcel span {font-size:11px;}
+.packsplit-app .ps-parcel:hover {outline:2px solid var(--station);}
+.packsplit-app .ps-map-note {font-size:12px;color:#5a5a55;margin-bottom:0;}
+.packsplit-app .ps-idle {padding:12px;color:#5a5a55;}
+.packsplit-app .packsplit-order:target {outline:2px solid #254fc4;outline-offset:4px;}
+.packsplit-app .ps-parcel:focus-visible,.packsplit-app .ps-station-title:focus-visible {outline:3px solid #141413;outline-offset:2px;}
+}
 </style>
     <?php
 }
@@ -838,24 +856,23 @@ function packsplit_page() {
     $spread = $maxLoad - $minLoad;
     $metricLabel = $metric === 'items' ? 'items' : ($metric === 'lines' ? 'lines' : 'orders');
 
-    echo '<section class="ps-overview packsplit-controls" aria-label="Workload distribution">';
-    echo '<div class="ps-overview-head">';
-    echo '<h2 class="ps-overview-title">Workload Distribution</h2>';
-    echo '<span class="ps-spread">'
-        . 'Range: ' . esc_html($minLoad) . '–' . esc_html($maxLoad) . ' ' . esc_html($metricLabel)
-        . ' (Δ ' . esc_html($spread) . ')</span>';
-    echo '</div>';
-    echo '<div class="ps-load-grid">';
+    echo '<section class="ps-overview packsplit-controls ps-floor" aria-label="Workload distribution">';
+    echo '<div class="ps-floor-stats"><div><strong>' . esc_html(count($orders)) . '</strong> Orders</div><div><strong>' . esc_html(array_sum(array_column($orders, 'items'))) . '</strong> Units</div><div><strong>' . esc_html($count) . '</strong> Stations</div></div>';
+    echo '<div class="ps-overview-head"><h2 class="ps-overview-title">Allocation map</h2><span class="ps-spread">Range: ' . esc_html($minLoad) . '–' . esc_html($maxLoad) . ' ' . esc_html($metricLabel) . ' · Spread ' . esc_html($spread) . '</span></div>';
+    echo '<div class="ps-floor-map">';
     foreach ($bins as $i => $bin) {
-        $pct = $maxLoad > 0 ? round(($bin['load'] / $maxLoad) * 100, 1) : 0;
-        echo '<a class="ps-jump-link" href="#packsplit-packer-' . esc_attr($i + 1) . '">';
-        echo '<div class="ps-load-row"><span class="ps-load-name">P' . esc_html($i + 1) . '</span>'
-            . '<span class="ps-load-val">' . esc_html($bin['load']) . ' ' . esc_html($metricLabel) . '</span></div>';
-        echo '<div class="ps-bar-track"><div class="ps-bar-fill" style="width:' . esc_attr($pct) . '%"></div></div>';
-        echo '</a>';
+        $color = $i % 2 === 0 ? 'blue' : 'teal';
+        echo '<div class="ps-station ps-station--' . $color . '">';
+        echo '<a class="ps-station-title" href="#packsplit-packer-' . esc_attr($i + 1) . '">Station ' . esc_html($i + 1) . '<strong>' . esc_html($bin['load']) . ' ' . esc_html($metricLabel) . '</strong></a>';
+        echo '<div class="ps-parcels">';
+        foreach ($bin['orders'] as $o) {
+            $weight = $metric === 'orders' ? 1 : $o[$metric];
+            echo '<a class="ps-parcel" style="flex-grow:' . esc_attr($weight) . '" href="#packsplit-order-' . esc_attr($o['id']) . '"><span>#' . esc_html($o['number']) . '</span><strong>' . esc_html($weight) . '</strong><small>' . esc_html($metricLabel) . '</small></a>';
+        }
+        if (!$bin['orders']) echo '<span class="ps-idle">No assigned orders</span>';
+        echo '</div></div>';
     }
-    echo '</div>';
-    echo '</section>';
+    echo '</div><p class="ps-map-note">Parcel width represents selected workload within each station, subject to minimum readable width. Select a parcel to view its packing details.</p></section>';
 
     foreach ($bins as $i => $bin) {
         $orderCount = count($bin['orders']);
@@ -870,7 +887,7 @@ function packsplit_page() {
             echo '<p class="ps-empty-bin">No orders assigned to this packer in the current batch.</p>';
         } else {
             foreach ($bin['orders'] as $o) {
-                echo '<div class="packsplit-order">';
+                echo '<div class="packsplit-order" id="packsplit-order-' . esc_attr($o['id']) . '">';
                 echo '<div class="ps-order-head">';
                 echo '<h3>Order #' . esc_html($o['number']) . '</h3>';
                 echo '<span class="ps-order-meta">' . esc_html($o['lines']) . ' ' . esc_html($o['lines'] === 1 ? 'line' : 'lines') . ' · ' . esc_html($o['items']) . ' units</span>';
