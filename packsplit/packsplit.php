@@ -63,7 +63,7 @@ function packsplit_page() {
     echo '<style>@media print{#adminmenumain,#wpadminbar,#wpfooter,.packsplit-controls,.notice{display:none!important}#wpcontent,#wpbody-content{margin:0!important;padding:0!important}.packsplit-sheet{break-before:page}.packsplit-sheet:first-of-type{break-before:auto}.packsplit-order{break-inside:avoid}}</style>';
     echo '<p class="packsplit-controls">Use your browser Print command to print all assignments.</p>';
     foreach ($bins as $i=>$bin) {
-        echo '<section class="packsplit-sheet"><h2>Packer '.esc_html($i+1).' — '.esc_html(count($bin['orders'])).' orders / '.esc_html($bin['load']).' '.esc_html($metric).'</h2>';
+        echo '<section class="packsplit-sheet"><h2>Packer '.esc_html($i+1).' — '.esc_html(count($bin['orders'])).' orders / '.esc_html(array_sum(array_column($bin['orders'],'items'))).' items</h2>';
         foreach ($bin['orders'] as $o) {
             echo '<div class="packsplit-order"><h3>Order #'.esc_html($o['number']).'</h3><table class="widefat striped"><thead><tr><th>Product</th><th>SKU</th><th>Quantity</th><th>Packed</th></tr></thead><tbody>';
             foreach ($o['rows'] as $row) echo '<tr><td>'.esc_html($row['name'].' '.$row['variation']).'</td><td>'.esc_html($row['sku'] ?: 'Missing SKU').'</td><td>'.esc_html($row['qty']).'</td><td>□</td></tr>';
