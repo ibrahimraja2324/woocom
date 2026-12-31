@@ -23,6 +23,7 @@ services:
     volumes:
       - wp:/var/www/html
       - ./packsplit:/var/www/html/wp-content/plugins/packsplit:ro
+      - ./packsplit-pro:/var/www/html/wp-content/plugins/packsplit-pro:ro
   cli:
     image: wordpress:cli-php8.3
     profiles: ["tools"]
@@ -35,6 +36,7 @@ services:
     volumes:
       - wp:/var/www/html
       - ./packsplit:/var/www/html/wp-content/plugins/packsplit:ro
+      - ./packsplit-pro:/var/www/html/wp-content/plugins/packsplit-pro:ro
       - ./tests:/tests:ro
 volumes:
   db:
