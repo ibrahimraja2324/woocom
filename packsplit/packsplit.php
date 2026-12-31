@@ -29,14 +29,20 @@ function packsplit_page() {
     if (!current_user_can('manage_woocommerce')) wp_die('Access denied');
     if (!function_exists('wc_get_orders')) { echo '<p>WooCommerce is required.</p>'; return; }
     echo '<div class="wrap"><h1>PackSplit</h1><p>Generate a read-only packing snapshot of up to 200 processing orders. Do not generate overlapping batches. Check order changes and refunds before packing.</p>';
+    $submitted = isset($_POST['packsplit_generate']);
+    $count = 4; $metric = 'items'; $valid = true;
+    if ($submitted) {
+        check_admin_referer('packsplit_generate');
+        $raw = $_POST['packers'] ?? null; $choice = $_POST['metric'] ?? null;
+        $parsed = is_string($raw) ? filter_var(wp_unslash($raw), FILTER_VALIDATE_INT, ['options'=>['min_range'=>1,'max_range'=>20]]) : false;
+        $valid = $parsed !== false && is_string($choice) && in_array($choice,['items','orders','lines'],true);
+        if ($valid) { $count = $parsed; $metric = $choice; }
+    }
     echo '<form method="post" class="packsplit-controls">';
     wp_nonce_field('packsplit_generate');
-    echo '<label>Packers <input name="packers" type="number" min="1" max="20" value="4" required></label> <label>Balance by <select name="metric"><option value="items">Item quantity</option><option value="orders">Order count</option><option value="lines">Order lines</option></select></label> <button class="button button-primary" name="packsplit_generate" value="1">Generate</button></form>';
-    if (!isset($_POST['packsplit_generate'])) { echo '</div>'; return; }
-    check_admin_referer('packsplit_generate');
-    $raw=$_POST['packers'] ?? null; $metric=$_POST['metric'] ?? null;
-    $count=is_string($raw) ? filter_var(wp_unslash($raw),FILTER_VALIDATE_INT,['options'=>['min_range'=>1,'max_range'=>20]]) : false;
-    if (!$count || !is_string($metric) || !in_array($metric,['items','orders','lines'],true)) { echo '<p>Invalid settings.</p></div>'; return; }
+    echo '<label>Packers <input name="packers" type="number" min="1" max="20" value="'.esc_attr($count).'" required></label> <label>Balance by <select name="metric"><option value="items"'.selected($metric,'items',false).'>Item quantity</option><option value="orders"'.selected($metric,'orders',false).'>Order count</option><option value="lines"'.selected($metric,'lines',false).'>Order lines</option></select></label> <button class="button button-primary" name="packsplit_generate" value="1">Generate</button></form>';
+    if (!$submitted) { echo '</div>'; return; }
+    if (!$valid) { echo '<p>Invalid settings.</p></div>'; return; }
     $result=wc_get_orders(['type'=>'shop_order','status'=>['wc-processing'],'limit'=>200,'paginate'=>true,'orderby'=>'ID','order'=>'ASC']);
     $orders=[]; $excluded=0;
     foreach ($result->orders as $order) {
