@@ -1,11 +1,11 @@
 <?php
 /**
- * Plugin Name: RajaPack Pro
- * Description: Advanced balancing and workload visualization for RajaPack.
+ * Plugin Name: PackWorkload Pro
+ * Description: Advanced balancing and workload visualization for PackWorkload.
  * Version: 0.1.0
  * Requires PHP: 7.4
  * License: GPL-2.0-or-later
- * Requires Plugins: rajapack
+ * Requires Plugins: packworkload
  */
 if (!defined('ABSPATH')) exit;
 add_filter('packsplit_metrics', static function(array $metrics): array {
