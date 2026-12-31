@@ -17,12 +17,16 @@ add_action('before_woocommerce_init', static function() {
     }
 });
 
+function packsplit_metrics(): array {
+    return apply_filters('packsplit_metrics', ['orders' => 'Order count']);
+}
+
 function packsplit_balance(array $orders, int $count, string $metric): array {
-    if ($count < 1 || $count > 20 || !in_array($metric, ['orders', 'items', 'lines'], true)) {
+    if ($count < 1 || $count > 20 || !array_key_exists($metric, packsplit_metrics())) {
         throw new InvalidArgumentException('Invalid settings');
     }
     $weight = static function($o) use ($metric) {
-        return $metric === 'orders' ? 1 : $o[$metric];
+        return apply_filters('packsplit_order_weight', 1, $o, $metric);
     };
     usort($orders, static function($a, $b) use ($weight) {
         return ($weight($b) <=> $weight($a)) ?: ($a['id'] <=> $b['id']);
@@ -757,14 +761,14 @@ function packsplit_page() {
 
     $submitted = isset($_POST['packsplit_generate']);
     $count = 4;
-    $metric = 'items';
+    $metric = 'orders';
     $valid = true;
 
     if ($submitted) {
         $raw = isset($_POST['packers']) && is_string($_POST['packers']) ? sanitize_text_field(wp_unslash($_POST['packers'])) : null;
         $choice = isset($_POST['metric']) && is_string($_POST['metric']) ? sanitize_text_field(wp_unslash($_POST['metric'])) : null;
         $parsed = is_string($raw) ? filter_var($raw, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 20]]) : false;
-        $valid = $parsed !== false && is_string($choice) && in_array($choice, ['items', 'orders', 'lines'], true);
+        $valid = $parsed !== false && is_string($choice) && array_key_exists($choice, packsplit_metrics());
         if ($valid) {
             $count = $parsed;
             $metric = $choice;
@@ -774,11 +778,11 @@ function packsplit_page() {
     echo '<form method="post" class="packsplit-controls">';
     wp_nonce_field('packsplit_generate');
     echo '<label class="ps-field">Packers <input name="packers" type="number" min="1" max="20" value="' . esc_attr($count) . '" required></label>';
-    echo '<label class="ps-field">Balance by <select name="metric">'
-        . '<option value="items"' . selected($metric, 'items', false) . '>Item quantity</option>'
-        . '<option value="orders"' . selected($metric, 'orders', false) . '>Order count</option>'
-        . '<option value="lines"' . selected($metric, 'lines', false) . '>Order lines</option>'
-        . '</select></label>';
+    echo '<label class="ps-field">Balance by <select name="metric">';
+    foreach (packsplit_metrics() as $key => $label) {
+        echo '<option value="' . esc_attr($key) . '"' . selected($metric, $key, false) . '>' . esc_html($label) . '</option>';
+    }
+    echo '</select></label>';
     echo '<div class="ps-actions">';
     echo '<button class="ps-btn-primary" name="packsplit_generate" value="1">Generate</button>';
     echo '</div>';
@@ -801,7 +805,7 @@ function packsplit_page() {
     if (!$valid) {
         echo '<section class="ps-state ps-state--error" role="alert">';
         echo '<p class="ps-state-title">Invalid settings.</p>';
-        echo '<p>Enter a whole number of packers between 1 and 20 and select Item quantity, Order count, or Order lines.</p>';
+        echo '<p>Enter a whole number of packers between 1 and 20 and select an available balancing method.</p>';
         echo '</section>';
         echo '</div>';
         return;
@@ -877,35 +881,8 @@ function packsplit_page() {
     }
 
 
-    $loads = array_column($bins, 'load');
-    $maxLoad = max($loads);
-    $minLoad = min($loads);
-    $spread = $maxLoad - $minLoad;
-    $metricLabel = $metric === 'items' ? 'items' : ($metric === 'lines' ? 'lines' : 'orders');
-
-    echo '<section class="ps-overview packsplit-controls ps-floor" aria-label="Workload distribution">';
-    echo '<div class="ps-floor-stats"><div><strong>' . esc_html(count($orders)) . '</strong> Orders</div><div><strong>' . esc_html(array_sum(array_column($orders, 'items'))) . '</strong> Units</div><div><strong>' . esc_html($count) . '</strong> Stations</div></div>';
-    echo '<div class="ps-overview-head"><h2 class="ps-overview-title">Allocation map</h2><span class="ps-spread">Range: ' . esc_html($minLoad) . '–' . esc_html($maxLoad) . ' ' . esc_html($metricLabel) . ' · Spread ' . esc_html($spread) . '</span></div>';
-    echo '<div class="ps-common-scale" aria-label="Station loads on a common scale">';
-    foreach ($bins as $i => $bin) {
-        $color = $i % 2 === 0 ? 'blue' : 'teal';
-        $pct = $maxLoad > 0 ? 100 * $bin['load'] / $maxLoad : 0;
-        echo '<a class="ps-scale-row ps-station--' . esc_attr($color) . '" href="#packsplit-packer-' . esc_attr($i + 1) . '"><span>P' . esc_html($i + 1) . '</span><span class="ps-scale-track"><span style="width:' . esc_attr($pct) . '%"></span></span><strong>' . esc_html($bin['load']) . '</strong></a>';
-    }
-    echo '</div><div class="ps-floor-map">';
-    foreach ($bins as $i => $bin) {
-        $color = $i % 2 === 0 ? 'blue' : 'teal';
-        echo '<div class="ps-station ps-station--' . esc_attr($color) . '">';
-        echo '<a class="ps-station-title" href="#packsplit-packer-' . esc_attr($i + 1) . '">Station ' . esc_html($i + 1) . '<strong>' . esc_html($bin['load']) . ' ' . esc_html($metricLabel) . '</strong></a>';
-        echo '<div class="ps-parcels">';
-        foreach ($bin['orders'] as $o) {
-            $weight = $metric === 'orders' ? 1 : $o[$metric];
-            echo '<a class="ps-parcel" style="flex-grow:' . esc_attr($weight) . '" href="#packsplit-order-' . esc_attr($o['id']) . '"><span>#' . esc_html($o['number']) . '</span><strong>' . esc_html($weight) . '</strong><small>' . esc_html($metricLabel) . '</small></a>';
-        }
-        if (!$bin['orders']) echo '<span class="ps-idle">No assigned orders</span>';
-        echo '</div></div>';
-    }
-    echo '</div><p class="ps-map-note">Compare station loads on the shared scale above. Parcel widths are relative within each station and constrained for readability. Select a parcel to view its packing details.</p></section>';
+    $metricLabel = $metric;
+    do_action('packsplit_render_allocation', $bins, $orders, $count, $metric);
 
     foreach ($bins as $i => $bin) {
         $orderCount = count($bin['orders']);
