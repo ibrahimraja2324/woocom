@@ -2,7 +2,7 @@
 /**
  * Plugin Name: PackWorkload Pro
  * Description: Persistent packing sessions, advanced balancing and workload visualization for PackWorkload.
- * Version: 0.2.1
+ * Version: 0.3.0
  * Requires PHP: 7.4
  * License: GPL-2.0-or-later
  * Requires Plugins: packworkload
@@ -61,11 +61,21 @@ function pwpro_install() {
         state varchar(12) NOT NULL,
         snapshot longtext NOT NULL,
         created datetime NOT NULL,
+        verified longtext NULL,
+        revision bigint(20) unsigned NOT NULL DEFAULT 0,
         PRIMARY KEY  (order_id),
         KEY batch (batch)
     ) " . $wpdb->get_charset_collate() . ";");
 }
 register_activation_hook(__FILE__, 'pwpro_install');
+add_action('admin_init', static function() {
+    if (current_user_can('manage_woocommerce') && get_option('pwpro_schema') !== '3') {
+        pwpro_install();
+        global $wpdb;
+        $columns = $wpdb->get_col('SHOW COLUMNS FROM '.pwpro_table());
+        if (in_array('verified',$columns,true) && in_array('revision',$columns,true)) update_option('pwpro_schema','3',false);
+    }
+});
 add_action('admin_menu', static function() {
     add_submenu_page('woocommerce', 'Packing Sessions', 'Packing Sessions', 'manage_woocommerce', 'pwpro-sessions', 'pwpro_page');
 });
@@ -108,16 +118,28 @@ function pwpro_create($count, $metric) {
     }
     return $saved;
 }
-function pwpro_change($id,$action,$station=0) {
+function pwpro_change($id,$action,$station=0,$revision=-1,$line=-1,$quantity=null) {
     global $wpdb;
     $table = pwpro_table();
-    if ($action === 'complete') {
-        $row = $wpdb->get_row($wpdb->prepare("SELECT * FROM $table WHERE order_id=%d AND state='pending'",$id));
-        if (!$row || wp_json_encode(pwpro_snapshot(wc_get_order($id))) !== $row->snapshot) return new WP_Error('changed','Order changed or is no longer pending. Review before packing.');
-        return $wpdb->query($wpdb->prepare("UPDATE $table SET state='packed' WHERE order_id=%d AND state='pending' AND station=%d",$id,$row->station));
+    $row = $wpdb->get_row($wpdb->prepare("SELECT * FROM $table WHERE order_id=%d AND state='pending'",$id));
+    if (!$row || (int)$row->revision !== $revision) return new WP_Error('stale','Assignment changed. Reload and try again.');
+    $snapshot = json_decode($row->snapshot,true);
+    $verified = json_decode($row->verified ?? '[]',true) ?: [];
+    if (in_array($action,['verify','complete'],true)) {
+        if (wp_json_encode(pwpro_snapshot(wc_get_order($id))) !== $row->snapshot) return new WP_Error('changed','Order changed. Review before packing.');
+        if ($action === 'verify') {
+            if (!isset($snapshot['rows'][$line]) || !is_numeric($quantity) || !is_finite((float)$quantity) || (float)$quantity < 0 || (float)$quantity > (float)$snapshot['rows'][$line]['qty']) return new WP_Error('quantity','Invalid confirmed quantity.');
+            $verified[$line]=(float)$quantity;
+            return $wpdb->query($wpdb->prepare("UPDATE $table SET verified=%s,revision=revision+1 WHERE order_id=%d AND state='pending' AND revision=%d",wp_json_encode($verified),$id,$revision));
+        }
+        foreach ($snapshot['rows'] as $i=>$item) if ((float)($verified[$i]??0)!==(float)$item['qty']) return new WP_Error('incomplete','Confirm every item before completing this order.');
+        return $wpdb->query($wpdb->prepare("UPDATE $table SET state='packed',revision=revision+1 WHERE order_id=%d AND state='pending' AND revision=%d",$id,$revision));
     }
-    if ($action === 'move' && $station>=1 && $station<=20) return $wpdb->query($wpdb->prepare("UPDATE $table SET station=%d WHERE order_id=%d AND state='pending'",$station,$id));
-    if ($action === 'release') return $wpdb->query($wpdb->prepare("DELETE FROM $table WHERE order_id=%d AND state='pending'",$id));
+    if ($action === 'move' && $station>=1 && $station<=20) return $wpdb->query($wpdb->prepare("UPDATE $table SET station=%d,revision=revision+1 WHERE order_id=%d AND state='pending' AND revision=%d",$station,$id,$revision));
+    if ($action === 'release') {
+        if (array_sum($verified)>0) return new WP_Error('progress','Reset confirmed quantities before releasing this assignment.');
+        return $wpdb->query($wpdb->prepare("DELETE FROM $table WHERE order_id=%d AND state='pending' AND revision=%d",$id,$revision));
+    }
     return new WP_Error('action','Invalid action.');
 }
 function pwpro_page() {
@@ -131,7 +153,7 @@ function pwpro_page() {
         $action = is_string($_POST['pwpro_action']) ? sanitize_key(wp_unslash($_POST['pwpro_action'])) : '';
         $int = static function($key) { return isset($_POST[$key]) && is_string($_POST[$key]) ? absint($_POST[$key]) : 0; };
         $metric = isset($_POST['metric']) && is_string($_POST['metric']) ? sanitize_key(wp_unslash($_POST['metric'])) : '';
-        $result = $action==='create' ? pwpro_create($int('count'),$metric) : pwpro_change($int('order_id'),$action,$int('station'));
+        $result = $action==='create' ? pwpro_create($int('count'),$metric) : pwpro_change($int('order_id'),$action,$int('station'),isset($_POST['revision']) && is_string($_POST['revision']) ? (int)$_POST['revision'] : -1,isset($_POST['line']) && is_string($_POST['line']) ? (int)$_POST['line'] : -1,isset($_POST['quantity']) && is_string($_POST['quantity']) ? wp_unslash($_POST['quantity']) : null);
         echo '<p role="status">'.esc_html(is_wp_error($result) ? $result->get_error_message() : ($result===false ? 'Database operation failed.' : 'Rows changed: '.$result)).'</p>';
     }
     $count = isset($_POST['count']) && is_string($_POST['count']) ? max(1,min(20,absint($_POST['count']))) : 4;
@@ -187,12 +209,24 @@ function pwpro_page() {
             [$row,$o]=$e;
             $changed=$row->state==='pending' && wp_json_encode(pwpro_snapshot(wc_get_order($row->order_id)))!==$row->snapshot;
             echo '<tr id="pw-order-'.esc_attr($row->order_id).'"><td><strong>#'.esc_html($o['number']).'</strong><br>'.esc_html($o['items']).' units</td><td><ul>';
-            foreach ($o['rows'] as $item) echo '<li><strong>'.esc_html($item['qty']).' ×</strong> '.esc_html($item['name'].' '.$item['variation']).'<br><small>'.esc_html($item['sku'] ?: 'Missing SKU').'</small></li>';
+            $verified=json_decode($row->verified ?? '[]',true) ?: [];
+            $all=true;
+            foreach ($o['rows'] as $i=>$item) {
+                $q=(float)($verified[$i]??0);
+                if ($q !== (float)$item['qty']) $all=false;
+                echo '<li><strong>'.esc_html($item['qty']).' ×</strong> '.esc_html($item['name'].' '.$item['variation']).'<br><small>'.esc_html($item['sku'] ?: 'Missing SKU').'</small> · '.esc_html($q.'/'.$item['qty']).' confirmed';
+                if ($row->state==='pending' && !$changed) {
+                    echo '<form method="post" class="pw-actions">'; wp_nonce_field('pwpro_change');
+                    echo '<input type="hidden" name="order_id" value="'.esc_attr($row->order_id).'"><input type="hidden" name="revision" value="'.esc_attr($row->revision).'"><input type="hidden" name="line" value="'.esc_attr($i).'"><input aria-label="Confirmed quantity" type="number" min="0" max="'.esc_attr($item['qty']).'" step="any" name="quantity" value="'.esc_attr($q).'" required><button class="button" name="pwpro_action" value="verify">Save quantity</button></form>';
+                }
+                echo '</li>';
+            }
             echo '</ul></td><td class="pw-state '.($changed?'pw-warn':($row->state==='packed'?'pw-done':'')).'">'.esc_html($changed?'Changed — review':($row->state==='packed'?'Packed':'Outstanding')).'</td><td class="pw-actions">';
             if ($row->state==='pending') {
                 echo '<form method="post">'; wp_nonce_field('pwpro_change');
                 echo '<input type="hidden" name="order_id" value="'.esc_attr($row->order_id).'">';
-                if (!$changed) echo '<button class="button button-primary" name="pwpro_action" value="complete">Mark packed</button>';
+                echo '<input type="hidden" name="revision" value="'.esc_attr($row->revision).'">';
+                if (!$changed && $all) echo '<button class="button button-primary" name="pwpro_action" value="complete">Mark packed</button>';
                 echo '<input aria-label="Destination station" type="number" name="station" min="1" max="20" value="'.esc_attr($station).'"><button class="button" name="pwpro_action" value="move">Move</button><button class="button" name="pwpro_action" value="release">Release</button></form>';
             }
             echo '</td></tr>';
