@@ -2,7 +2,7 @@
 /**
  * Plugin Name: PackWorkload Pro
  * Description: Persistent packing sessions, advanced balancing and workload visualization for PackWorkload.
- * Version: 0.4.2
+ * Version: 0.4.3
  * Requires PHP: 7.4
  * License: GPL-2.0-or-later
  * Requires Plugins: packworkload
@@ -323,6 +323,7 @@ function pwpro_router() {
     $table=pwpro_table();
     $get=static function($k){return isset($_GET[$k])&&is_string($_GET[$k])?sanitize_text_field(wp_unslash($_GET[$k])):'';};
     $view=$get('view')?:'overview';
+    if ($view==='split') { echo '<div class="wrap"><p><a class="button" href="'.esc_url(pwpro_url()).'">Back to PackWorkload</a></p></div>'; packsplit_page(); return; }
     if ($view==='preview') { echo '<p><a href="'.esc_url(pwpro_url()).'">Return to PackWorkload</a></p>'; packsplit_page(); return; }
     if ($view==='board') { echo '<p><a href="'.esc_url(pwpro_url()).'">Return to workspace</a></p>'; pwpro_page(); return; }
     $station=absint($get('station'));$id=absint($get('order'));$message='';
@@ -333,8 +334,8 @@ function pwpro_router() {
         if ($action==='claim') {
             $result=pwpro_claim($id);
         } elseif ($action==='create') {
-            $count=(int)$p('count');$result=pwpro_create($count,'items');
-            if (!is_wp_error($result)&&$result>0) update_option('pwpro_station_count',$count,false);
+            $count=filter_var($p('count'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1,'max_range'=>20]]);$metric=$p('metric')?:'items';$result=$count===false?new WP_Error('count','Enter 1–20 stations.'):pwpro_create($count,$metric);
+            if (!is_wp_error($result)&&$result>0) {update_option('pwpro_station_count',$count,false);update_option('pwpro_metric',$metric,false);}
         } elseif (in_array($action,['verify','complete','scan'],true)) {
             $line=(int)$p('line');$quantity=$p('quantity');$revision=$p('revision')===''?-1:(int)$p('revision');
             if ($action==='scan') {
@@ -374,15 +375,15 @@ function pwpro_router() {
     $link=static function($label,$args=[],$primary=false){return '<a class="button '.($primary?'button-primary':'').'" href="'.esc_url(pwpro_url($args)).'">'.esc_html($label).'</a>';};
     $form=static function($action,$r=null){echo '<form method="post">';wp_nonce_field('pwpro_workspace');echo '<input type="hidden" name="workspace_action" value="'.esc_attr($action).'">';if ($r) echo '<input type="hidden" name="revision" value="'.esc_attr($r->revision).'">';};
     echo '<div class="wrap pw-workspace"><style>.pw-workspace{max-width:1400px;color:#202c3c}.pw-workspace *{box-sizing:border-box}.pw-workspace header{background:#17283e;color:white;padding:20px;border-radius:8px 8px 0 0}.pw-workspace header h1{color:white;margin:0}.pw-workspace nav{display:flex;gap:20px;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid #c3c4c7}.pw-workspace nav a{font-weight:600;text-decoration:none}.pw-workspace nav a[aria-current]{border-bottom:3px solid #2455a4}.pw-panel{background:white;border:1px solid #c3c4c7;padding:16px;margin:14px 0}.pw-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:12px}.pw-metrics strong,.pw-remaining{display:block;font-size:30px;line-height:1.2}.pw-line{display:flex;align-items:center;gap:16px;flex-wrap:wrap;padding:16px 0;border-bottom:1px solid #e1e6ec}.pw-grow{flex:1;min-width:150px}.pw-workspace .button,.pw-workspace input{min-height:44px}.pw-workspace .button{display:inline-flex;align-items:center}.pw-workspace input[type=number]{width:90px}.pw-track{display:flex;background:#edf1f5;height:30px;flex:1;min-width:120px}.pw-track span{display:grid;place-items:center;overflow:hidden}.pw-workspace progress{width:100%;accent-color:#16846c}.pw-workspace details{margin:16px 0}.pw-workspace a:focus-visible,.pw-workspace button:focus-visible{outline:3px solid #2455a4;outline-offset:2px}</style><h1>PackWorkload</h1><p>Assign orders and manage packing.</p><nav>';
-    foreach (['overview'=>'Overview','packing'=>'Pack orders'] as $key=>$label) echo '<a '.($view===$key?'aria-current="page"':'').' href="'.esc_url(pwpro_url(['view'=>$key])).'">'.esc_html($label).'</a>';
+    foreach (['overview'=>'Overview','split'=>'Order splitter','packing'=>'Pack orders'] as $key=>$label) echo '<a '.($view===$key?'aria-current="page"':'').' href="'.esc_url(pwpro_url(['view'=>$key])).'">'.esc_html($label).'</a>';
     echo '</nav>';
     if ($message) echo '<p role="status" class="pw-panel">'.esc_html($message).'</p>';
     if ($view==='overview') {
-        echo '<h2>Fulfilment overview</h2><div class="pw-metrics">';
+        echo '<div class="pw-panel"><h2>Split orders between packers</h2><p>Distribute orders evenly and print packing lists, or save assignments for digital packing.</p><div class="pw-line"><div class="pw-grow"><strong>Generate packing lists</strong><p>Original read-only tool with all three balancing methods and visual allocation map.</p></div>'.$link('Open order splitter',['view'=>'split'],true).'</div><div class="pw-line"><div class="pw-grow"><strong>Manage digital packing</strong><p>Track confirmed products and remaining work without modifying WooCommerce order status.</p></div>'.$link('Open packing queue',['view'=>'packing']).'</div></div><h2>Current packing work</h2><div class="pw-metrics">';
         foreach (['Ready orders'=>count($active)-$blocked,'Unassigned'.($incoming===200?' (at least)':'')=>$incoming,'Needs attention'=>$blocked,'Packed (all time)'=>$packed] as $label=>$n) echo '<div class="pw-panel"><strong>'.esc_html($n).'</strong>'.esc_html($label).'</div>';
         echo '</div>';
         if ($blocked) echo '<div class="notice notice-warning inline"><p>'.esc_html($blocked).' orders need review. '.$link('Review affected orders',['view'=>'exceptions']).'</p></div>';
-        if ($incoming) { echo '<section class="pw-panel"><h2>Allocate incoming orders</h2>'; $form('create');echo '<label>Stations <input type="number" name="count" min="1" max="20" required value="'.esc_attr(get_option('pwpro_station_count',max(1,count($loads)))).'"></label> <button class="button button-primary">Allocate by item quantity</button></form><p>Existing assignments remain unchanged. New batches are balanced independently.</p></section>'; }
+        if ($incoming) { echo '<section class="pw-panel"><h2>Allocate incoming orders</h2>'; $form('create');echo '<label>Stations <input type="number" name="count" min="1" max="20" required value="'.esc_attr(get_option('pwpro_station_count',max(1,count($loads)))).'"></label> <label>Balance by <select name="metric">'.implode('',array_map(static function($key,$label){return '<option value="'.esc_attr($key).'"'.selected(get_option('pwpro_metric','items'),$key,false).'>'.esc_html($label).'</option>';},['orders','items','lines'],['Orders','Item quantity','Order lines'])).'</select></label> <button class="button button-primary">Save assignments</button></form><p>Existing assignments remain unchanged. New batches are balanced independently.</p></section>'; }
         echo '<section class="pw-panel"><h2>Station workload</h2><p>Grey: verified · Blue: ready · Amber: changed order</p>';
         $max=1;foreach ($loads as $l) $max=max($max,$l[0]+$l[1]+$l[2]);
         foreach ($loads as $s=>$l) {echo '<div class="pw-line"><strong>Station '.esc_html($s).'</strong><div class="pw-track">';foreach (['#cbd5e1','#315da8','#ad661c'] as $i=>$color) if ($l[$i]>0) echo '<span style="width:'.esc_attr(100*$l[$i]/$max).'%;background:'.$color.';color:'.($i?'white':'#202c3c').'">'.esc_html($l[$i]).'</span>';echo '</div><span>'.esc_html($l[1]).' ready · '.esc_html($l[2]).' blocked</span>'.$link('Open station',['view'=>'packing','station'=>$s]).'</div>';}
