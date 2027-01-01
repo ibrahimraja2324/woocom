@@ -2,7 +2,7 @@
 /**
  * Plugin Name: PackWorkload Pro
  * Description: Persistent packing sessions, advanced balancing and workload visualization for PackWorkload.
- * Version: 0.5.8
+ * Version: 0.5.9
  * Requires PHP: 7.4
  * License: GPL-2.0-or-later
  * Requires Plugins: packworkload
@@ -240,6 +240,21 @@ function pwpro_router() {
             $count=filter_var($p('count'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1,'max_range'=>20]]);$metric=$p('metric');
             $preview=($count!==false&&in_array($metric,['orders','items','lines'],true))?pwpro_plan($count,$metric):new WP_Error('settings','Invalid allocation settings.');
             $result=is_wp_error($preview)?$preview:0;
+        } elseif ($action==='redistribute_preview') {
+            $count=max(1,min(20,(int)get_option('pwpro_station_count',4)));
+            $metric=get_option('pwpro_metric','items');
+            $redistribution=pwpro_redistribution($count,$metric);
+            $result=is_wp_error($redistribution)?$redistribution:0;
+            if (!is_wp_error($result)) {
+                $redistribution_token=wp_generate_uuid4();
+                if (!set_transient('pwpro_redistribute_'.get_current_user_id(),['token'=>$redistribution_token,'plan'=>$redistribution],15*MINUTE_IN_SECONDS)) {
+                    $result=new WP_Error('storage','Could not store redistribution preview.');unset($redistribution);
+                }
+            }
+        } elseif ($action==='redistribute_save') {
+            $stored=get_transient('pwpro_redistribute_'.get_current_user_id());
+            $result=(!is_array($stored)||!hash_equals($stored['token'],$p('plan_token')))?new WP_Error('plan','Redistribution expired. Generate again.'):pwpro_save_redistribution($stored['plan']);
+            if (!is_wp_error($result)) delete_transient('pwpro_redistribute_'.get_current_user_id());
         } elseif ($action==='save_plan') {
             $token=$p('plan_token');$plan=get_transient('pwpro_plan_'.get_current_user_id());
             $result=(!is_array($plan)||!hash_equals($plan['token'],$token))?new WP_Error('plan','Allocation expired. Generate again.'):pwpro_save_plan($plan);
@@ -331,6 +346,15 @@ function pwpro_router() {
             if (array_sum(array_map(static function($b){return count($b['orders']);},$plan['bins']))) { $form('save_plan');echo '<input type="hidden" name="plan_token" value="'.esc_attr($plan['token']).'"><button class="button button-primary">Save allocation &amp; start packing</button></form>'; }
             echo '</section>';
         }
+        echo '<section class="pw-panel pw-no-print"><h2>Redistribute existing work</h2><p>Only pending orders without verified quantities can move. Paused orders stay in place.</p>';
+        $form('redistribute_preview');echo '<button class="button">Preview redistribution</button></form>';
+        if (isset($redistribution)&&!is_wp_error($redistribution)) {
+            foreach ($redistribution['before'] as $i=>$load) echo '<p>Station '.esc_html($i+1).': '.esc_html($load).' → '.esc_html($redistribution['after'][$i]).' '.esc_html($redistribution['metric']).'</p>';
+            foreach ($redistribution['moves'] as $m) echo '<p>Order #'.esc_html($m['id']).': station '.esc_html($m['from']+1).' → '.esc_html($m['to']+1).'</p>';
+            if ($redistribution['moves']) {$form('redistribute_save');echo '<input type="hidden" name="plan_token" value="'.esc_attr($redistribution_token).'"><button class="button button-primary">Confirm redistribution</button></form>';}
+            else echo '<p>No improving safe moves found.</p>';
+        }
+        echo '</section>';
         echo '<div class="pw-metrics">';
         foreach (['Outstanding orders'=>count($active),'Unassigned'=>$incoming,'Needs attention'=>$blocked,'Packed (all time)'=>$packed] as $label=>$n) echo '<div class="pw-panel"><strong>'.esc_html($n).'</strong>'.esc_html($label).'</div>';
         echo '</div>';
@@ -541,6 +565,61 @@ function pwpro_balance_workload($orders,$loads,$metric) {
         $bins[$best]['load']+=$weight($o);
     }
     return $bins;
+}
+function pwpro_redistribute_loads($loads,$candidates) {
+    $moves=[];
+    while (true) {
+        $best=null;$gain=0;$spread=max($loads)-min($loads);
+        foreach ($candidates as $c) {
+            if (isset($moves[$c['id']])) continue;
+            $from=$c['from'];$w=$c['weight'];
+            foreach ($loads as $to=>$load) {
+                if ($to===$from) continue;
+                $g=2*$w*($loads[$from]-$load-$w);
+                if ($g<=$gain) continue;
+                $next=$loads;$next[$from]-=$w;$next[$to]+=$w;
+                if (max($next)-min($next)>$spread) continue;
+                $gain=$g;$best=$c+['to'=>$to];
+            }
+        }
+        if (!$best) break;
+        $loads[$best['from']]-=$best['weight'];$loads[$best['to']]+=$best['weight'];
+        $moves[$best['id']]=$best;
+    }
+    return ['after'=>$loads,'moves'=>array_values($moves)];
+}
+function pwpro_redistribution($count,$metric,$lock=false) {
+    global $wpdb;
+    if ($count<1 || $count>20 || !in_array($metric,['orders','items','lines'],true)) return new WP_Error('settings','Invalid redistribution settings.');
+    $base=pwpro_workload($count,$metric,$lock);
+    if (is_wp_error($base)) return $base;
+    $table=pwpro_table();
+    $rows=$wpdb->get_results("SELECT * FROM $table WHERE state='pending' ORDER BY order_id".($lock?' FOR UPDATE':''));
+    if ($wpdb->last_error) return new WP_Error('database','Cannot read pending orders.');
+    $candidates=[];
+    foreach ($rows as $r) {
+        $v=json_decode($r->verified??'[]',true);
+        if (!is_array($v) || array_sum(array_map('abs',$v))>0) continue;
+        if (wp_json_encode(pwpro_snapshot(wc_get_order($r->order_id)))!==$r->snapshot) continue;
+        $w=pwpro_remaining_weight(json_decode($r->snapshot,true),$v,$metric);
+        if ($w>0) $candidates[]=['id'=>(int)$r->order_id,'from'=>(int)$r->station-1,'weight'=>$w,'revision'=>(int)$r->revision];
+    }
+    return ['count'=>$count,'metric'=>$metric,'signature'=>$base['signature'],'before'=>$base['loads']]+pwpro_redistribute_loads($base['loads'],$candidates);
+}
+function pwpro_save_redistribution($plan) {
+    global $wpdb;
+    $table=pwpro_table();
+    if ($wpdb->query('START TRANSACTION')===false) return new WP_Error('database','Cannot start redistribution.');
+    $fresh=pwpro_redistribution($plan['count'],$plan['metric'],true);
+    if (is_wp_error($fresh) || $fresh!==$plan) {
+        $wpdb->query('ROLLBACK');return new WP_Error('stale','Redistribution changed. Generate a new preview.');
+    }
+    foreach ($plan['moves'] as $m) {
+        $n=$wpdb->query($wpdb->prepare("UPDATE $table SET station=%d,revision=revision+1 WHERE order_id=%d AND station=%d AND revision=%d AND state='pending'",$m['to']+1,$m['id'],$m['from']+1,$m['revision']));
+        if ($n!==1) {$wpdb->query('ROLLBACK');return new WP_Error('conflict','Redistribution could not be saved.');}
+    }
+    if ($wpdb->query('COMMIT')===false) {$wpdb->query('ROLLBACK');return new WP_Error('database','Cannot commit redistribution.');}
+    return count($plan['moves']);
 }
 function pwpro_plan($count,$metric) {
     global $wpdb;
