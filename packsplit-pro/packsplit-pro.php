@@ -2,7 +2,7 @@
 /**
  * Plugin Name: PackWorkload Pro
  * Description: Persistent packing sessions, advanced balancing and workload visualization for PackWorkload.
- * Version: 0.5.1
+ * Version: 0.5.2
  * Requires PHP: 7.4
  * License: GPL-2.0-or-later
  * Requires Plugins: packworkload
@@ -323,16 +323,17 @@ function pwpro_router() {
         $count=$plan?$plan['count']:max(1,min(20,(int)get_option('pwpro_station_count',4)));
         $metric=$plan?$plan['metric']:get_option('pwpro_metric','items');
         echo '<section class="pw-panel pw-no-print"><h2>Distribute orders</h2><p>'.esc_html($incoming).($incoming===200?'+':'').' unassigned eligible orders</p>';
-        $form('preview');echo '<label>Packers <input type="number" name="count" min="1" max="20" required value="'.esc_attr($count).'"></label> <label>Balance by <select name="metric">';
+        if ($incoming) { $form('preview');echo '<label>Packers <input type="number" name="count" min="1" max="20" required value="'.esc_attr($count).'"></label> <label>Balance by <select name="metric">';
         foreach (['orders'=>'Order count','items'=>'Item quantity','lines'=>'Order lines'] as $key=>$label) echo '<option value="'.esc_attr($key).'"'.selected($metric,$key,false).'>'.esc_html($label).'</option>';
-        echo '</select></label> <button class="button button-primary">Generate allocation</button></form></section>';
+        echo '</select></label> <button class="button button-primary">Generate allocation</button></form>'; } else { echo '<p>All eligible orders are assigned. '.$link('Continue packing',['view'=>'packing'],true).'</p>'; } echo '</section>';
         if ($plan) {
             echo '<section class="pw-panel"><h2>Allocation preview</h2><p>Only unassigned orders are included. Save this allocation before using its packing lists.</p>';
             $max=max(1,...array_column($plan['bins'],'load'));
             foreach ($plan['bins'] as $i=>$bin) {
                 echo '<section class="pw-plan-sheet"><h3>Packer '.esc_html($i+1).' · '.esc_html(count($bin['orders'])).' orders · '.esc_html($bin['load']).' '.esc_html($metric).'</h3><div class="pw-track">';
                 foreach ($bin['orders'] as $o) { $weight=$metric==='orders'?1:$o[$metric];echo '<a style="background:#2271b1;color:white;text-align:center;overflow:hidden;width:'.esc_attr(100*$weight/$max).'%" href="#pw-preview-'.esc_attr($o['id']).'">#'.esc_html($o['number']).'</a>'; }
-                echo '</div><details open><summary>Packing list</summary><table class="widefat striped"><thead><tr><th>Order</th><th>Product</th><th>SKU</th><th>Qty</th></tr></thead><tbody>';
+                if (!$bin['orders']) { echo '</div><p>No orders assigned.</p></section>';continue; }
+                echo '</div><details><summary>Packing list</summary><table class="widefat striped"><thead><tr><th>Order</th><th>Product</th><th>SKU</th><th>Qty</th></tr></thead><tbody>';
                 foreach ($bin['orders'] as $o) foreach ($o['rows'] as $j=>$item) echo '<tr'.($j===0?' id="pw-preview-'.esc_attr($o['id']).'"':'').'><td>#'.esc_html($o['number']).'</td><td>'.esc_html($item['name'].' '.$item['variation']).'</td><td>'.esc_html($item['sku']).'</td><td>'.esc_html($item['qty']).'</td></tr>';
                 echo '</tbody></table></details></section>';
             }
@@ -347,7 +348,7 @@ function pwpro_router() {
         ksort($loads);
         echo '<section class="pw-panel"><h2>Station workload</h2><p>Grey: verified · Blue: ready · Amber: changed order</p>';
         $max=1;foreach ($loads as $l) $max=max($max,$l[0]+$l[1]+$l[2]);
-        foreach ($loads as $s=>$l) {echo '<div class="pw-line"><strong>Station '.esc_html($s).'</strong><div class="pw-track">';foreach (['#cbd5e1','#315da8','#ad661c'] as $i=>$color) if ($l[$i]>0) echo '<span style="width:'.esc_attr(100*$l[$i]/$max).'%;background:'.$color.';color:'.($i?'white':'#202c3c').'">'.esc_html($l[$i]).'</span>';echo '</div><span>'.esc_html($l[1]).' ready · '.esc_html($l[2]).' blocked</span>'.$link('Open station',['view'=>'packing','station'=>$s]).'</div>';}
+        foreach ($loads as $s=>$l) {if (!$l[3]) {echo '<div class="pw-line"><strong>Station '.esc_html($s).'</strong><span>No outstanding orders</span></div>';continue;} echo '<div class="pw-line"><strong>Station '.esc_html($s).'</strong><div class="pw-track">';foreach (['#cbd5e1','#315da8','#ad661c'] as $i=>$color) if ($l[$i]>0) echo '<span style="width:'.esc_attr(100*$l[$i]/$max).'%;background:'.$color.';color:'.($i?'white':'#202c3c').'">'.esc_html($l[$i]).'</span>';echo '</div><span>'.esc_html($l[1]).' ready · '.esc_html($l[2]).' blocked</span>'.$link('Open station',['view'=>'packing','station'=>$s]).'</div>';}
         if (!$loads) echo '<p>No outstanding assignments.</p>';echo '</section>';
     } elseif ($view==='packing'&&$id&&!isset($active[$id])) {
         $existing=$wpdb->get_row($wpdb->prepare("SELECT state FROM $table WHERE order_id=%d",$id));
@@ -447,6 +448,7 @@ function pwpro_plan($count,$metric) {
             if (count($orders)>=200) break;
         }
     } while (count($orders)<200 && $page<=$q->max_num_pages);
+    if (!$orders) return new WP_Error('empty','No unassigned orders. Continue packing existing assignments.');
     return ['count'=>$count,'metric'=>$metric,'bins'=>packsplit_balance($orders,$count,$metric)];
 }
 function pwpro_save_plan($plan) {
