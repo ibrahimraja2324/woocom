@@ -2,7 +2,7 @@
 /**
  * Plugin Name: PackWorkload Pro
  * Description: Persistent packing sessions, advanced balancing and workload visualization for PackWorkload.
- * Version: 0.5.0
+ * Version: 0.5.1
  * Requires PHP: 7.4
  * License: GPL-2.0-or-later
  * Requires Plugins: packworkload
@@ -241,82 +241,6 @@ function pwpro_page() {
 function pwpro_url($args=[]) {
     return add_query_arg(array_merge(['page'=>'pwpro-sessions'],$args),admin_url('admin.php'));
 }
-function pwpro_legacy_router() {
-    if (!current_user_can('manage_woocommerce')) wp_die('Access denied');
-    if (!function_exists('wc_get_orders') || !function_exists('packsplit_balance')) { echo '<div class="wrap"><h1>PackWorkload</h1><p>Activate WooCommerce and PackWorkload Free to continue.</p></div>'; return; }
-    if (isset($_GET['view']) && $_GET['view']==='board') { pwpro_page(); return; }
-    global $wpdb;
-    $table=pwpro_table();
-    $message='';
-    $station=isset($_GET['station']) && is_string($_GET['station']) ? absint($_GET['station']) : 0;
-    if (isset($_POST['guided_action'])) {
-        check_admin_referer('pwpro_guided');
-        $action=is_string($_POST['guided_action']) ? sanitize_key(wp_unslash($_POST['guided_action'])) : '';
-        $num=static function($k,$default=0){return isset($_POST[$k]) && is_string($_POST[$k]) ? (int)$_POST[$k] : $default;};
-        if ($action==='create') {
-            $count=$num('count');
-            $result=pwpro_create($count,'items');
-            if (!is_wp_error($result) && $result>0) update_option('pwpro_station_count',$count,false);
-        } else {
-            $result=pwpro_change($num('order_id'),$action,0,$num('revision',-1),$num('line',-1),isset($_POST['quantity']) && is_string($_POST['quantity']) ? wp_unslash($_POST['quantity']) : null);
-        }
-        if ($action==='preview'&&!is_wp_error($preview)) { $preview['token']=wp_generate_uuid4();set_transient('pwpro_plan_'.get_current_user_id(),$preview,15*MINUTE_IN_SECONDS); }
-        $message=$action==='preview'&&!is_wp_error($result)?'Allocation preview — not saved.':(is_wp_error($result)?$result->get_error_message():($result===false?'Database operation failed.':($result===0?'No change. Refresh and review current work.':'Progress saved.'));
-    }
-    $pending=$wpdb->get_results("SELECT station,COUNT(*) AS total FROM $table WHERE state='pending' GROUP BY station ORDER BY station");
-    echo '<div class="wrap"><style>.pw-guide{max-width:850px;margin:24px auto;color:#17243a}.pw-guide header{background:#17243a;color:white;padding:24px;border-radius:12px 12px 0 0}.pw-guide header h1{color:white;margin:0;font-size:26px}.pw-guide main{background:white;padding:28px;border:1px solid #dce3ed;border-radius:0 0 12px 12px}.pw-guide h2{font-size:24px;line-height:1.3}.pw-guide .pw-choice{display:block;padding:16px;margin:10px 0;border:1px solid #dce3ed;border-radius:8px;text-decoration:none;font-size:16px}.pw-guide .button-primary{padding:8px 20px;height:auto;font-size:15px}.pw-guide progress{width:100%;height:14px;accent-color:#087d79}.pw-guide .pw-item{border-top:1px solid #dce3ed;padding:18px 0}.pw-guide input[type=number]{width:90px;font-size:18px}.pw-guide footer{padding:16px 0;display:flex;gap:20px;flex-wrap:wrap}</style><div class="pw-guide"><header><h1>PackWorkload Pro</h1><p>Guided fulfilment</p></header><main>';
-    if ($message) echo '<p role="status">'.esc_html($message).'</p>';
-    if ($pending===null || $wpdb->last_error) {
-        echo '<h2>Unable to load saved work</h2><p>Check the plugin database before continuing.</p>';
-    } elseif ($pending) {
-        if (!$station && count($pending)===1) $station=(int)$pending[0]->station;
-        if (!$station) {
-            echo '<h2>Resume packing</h2><p>Choose the station you are working at.</p>';
-            foreach ($pending as $p) echo '<a class="pw-choice" href="'.esc_url(pwpro_url(['station'=>$p->station])).'">Station '.esc_html($p->station).' — '.esc_html($p->total).' outstanding orders</a>';
-        } else {
-            $rows=$wpdb->get_results($wpdb->prepare("SELECT * FROM $table WHERE state='pending' AND station=%d ORDER BY created,order_id",$station));
-            $row=null;$blocked=0;
-            foreach ($rows as $candidate) {
-                if (wp_json_encode(pwpro_snapshot(wc_get_order($candidate->order_id)))!==$candidate->snapshot) { $blocked++; continue; }
-                $row=$candidate;break;
-            }
-            if (!$row) {
-                echo '<h2>'.($blocked?'Orders need review':'Station caught up').'</h2><p>'.($blocked?'Changed orders require supervisor review before packing.':'No outstanding work at this station.').'</p>';
-            } else {
-                $o=json_decode($row->snapshot,true);$verified=json_decode($row->verified??'[]',true)?:[];$sum=array_sum($verified);
-                echo '<p>Station '.esc_html($station).' · '.esc_html(count($rows)).' outstanding</p><h2>Pack order #'.esc_html($o['number']).'</h2><progress max="'.esc_attr($o['items']).'" value="'.esc_attr($sum).'"></progress><p>'.esc_html($sum).' / '.esc_html($o['items']).' units confirmed</p>';
-                $all=true;
-                foreach ($o['rows'] as $i=>$item) {
-                    $q=(float)($verified[$i]??0);if ($q!==(float)$item['qty']) $all=false;
-                    echo '<div class="pw-item"><strong>'.esc_html($item['name'].' '.$item['variation']).'</strong><p>'.esc_html($item['sku']?:'Missing SKU').' · '.esc_html($q.'/'.$item['qty']).' confirmed</p><form method="post" action="'.esc_url(pwpro_url(['station'=>$station])).'">';
-                    wp_nonce_field('pwpro_guided');
-                    echo '<input type="hidden" name="order_id" value="'.esc_attr($row->order_id).'"><input type="hidden" name="revision" value="'.esc_attr($row->revision).'"><input type="hidden" name="line" value="'.esc_attr($i).'"><label>Confirmed quantity <input name="quantity" type="number" min="0" max="'.esc_attr($item['qty']).'" step="any" required value="'.esc_attr($q).'"></label> <button class="button" name="guided_action" value="verify">Confirm quantity</button></form></div>';
-                }
-                if ($all) {
-                    echo '<form method="post" action="'.esc_url(pwpro_url(['station'=>$station])).'">';wp_nonce_field('pwpro_guided');
-                    echo '<input type="hidden" name="order_id" value="'.esc_attr($row->order_id).'"><input type="hidden" name="revision" value="'.esc_attr($row->revision).'"><button class="button button-primary" name="guided_action" value="complete">Complete order and continue</button></form>';
-                }
-                if ($blocked) echo '<p>'.esc_html($blocked).' changed orders skipped. Review in operations dashboard.</p>';
-            }
-        }
-    } else {
-        $eligible=0;$page=1;
-        do {
-            $result=wc_get_orders(['status'=>['wc-processing'],'type'=>'shop_order','limit'=>100,'page'=>$page++,'paginate'=>true]);
-            foreach ($result->orders as $order) {
-                if (!$wpdb->get_var($wpdb->prepare("SELECT order_id FROM $table WHERE order_id=%d",$order->get_id())) && pwpro_snapshot($order)) $eligible++;
-                if ($eligible>=200) break;
-            }
-        } while ($eligible<200 && $page<=$result->max_num_pages);
-        if (!$eligible) echo '<h2>All caught up</h2><p>No unassigned eligible orders found. New processing orders will appear here automatically.</p>';
-        else {
-            echo '<h2>'.esc_html($eligible).($eligible===200?'+':'').' orders ready to pack</h2><p>How many stations are packing today? We will balance by item quantity.</p><form method="post">';wp_nonce_field('pwpro_guided');
-            echo '<label>Stations <input type="number" name="count" min="1" max="20" required value="'.esc_attr(max(1,min(20,(int)get_option('pwpro_station_count',1)))).'"></label> <button class="button button-primary" name="guided_action" value="create">Allocate and start packing</button></form>';
-        }
-    }
-    echo '</main><footer><a href="'.esc_url(pwpro_url()).'">Guided home / change station</a><a href="'.esc_url(pwpro_url(['view'=>'board'])).'">Supervisor operations &amp; history</a><a href="'.esc_url(admin_url('admin.php?page=packsplit')).'">Read-only allocation</a></footer></div></div>';
-}
-
 function pwpro_router() {
     if (!current_user_can('manage_woocommerce')) wp_die('Access denied');
     if (!function_exists('wc_get_orders') || !function_exists('packsplit_balance')) { echo '<div class="wrap"><p>WooCommerce and PackWorkload are required.</p></div>'; return; }
@@ -356,7 +280,14 @@ function pwpro_router() {
             } else $result=pwpro_change($id,$action,0,$revision,$line,$quantity);
             if ($action==='complete'&&$result===1) $id=0;
         } else $result=new WP_Error('action','Invalid action.');
-        $message=is_wp_error($result)?$result->get_error_message():($result===1||$result>1?'Progress saved.':'No change saved. Review current work.'));
+        if ($action==='preview' && !is_wp_error($result)) {
+            $preview['token']=wp_generate_uuid4();
+            if (!set_transient('pwpro_plan_'.get_current_user_id(),$preview,15*MINUTE_IN_SECONDS)) {
+                $preview=new WP_Error('storage','Could not store allocation preview.');
+                $result=$preview;
+            }
+        }
+        $message=is_wp_error($result)?$result->get_error_message():($action==='preview'?'Allocation preview — not saved.':($result>0?'Progress saved.':'No change saved. Review current work.'));
     }
     $rows=$wpdb->get_results("SELECT * FROM $table WHERE state='pending' ORDER BY station,created,order_id");
     if ($wpdb->last_error) { echo '<div class="wrap"><p>Unable to load assignments.</p></div>';return; }
