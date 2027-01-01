@@ -2,7 +2,7 @@
 /**
  * Plugin Name: PackWorkload Pro
  * Description: Persistent packing sessions, advanced balancing and workload visualization for PackWorkload.
- * Version: 0.5.4
+ * Version: 0.5.5
  * Requires PHP: 7.4
  * License: GPL-2.0-or-later
  * Requires Plugins: packworkload
@@ -270,7 +270,7 @@ function pwpro_router() {
             $count=filter_var($p('count'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1,'max_range'=>20]]);$metric=$p('metric')?:'items';$result=$count===false?new WP_Error('count','Enter 1–20 stations.'):pwpro_create($count,$metric);
             if (!is_wp_error($result)&&$result>0) {update_option('pwpro_station_count',$count,false);update_option('pwpro_metric',$metric,false);}
         } elseif (in_array($action,['verify','complete','scan'],true)) {
-            $line=(int)$p('line');$quantity=$p('quantity');$revision=$p('revision')===''?-1:(int)$p('revision');
+            $line=$p('line')===''?-1:(int)$p('line');$quantity=$p('target_quantity')!==''?$p('target_quantity'):$p('quantity');$revision=$p('revision')===''?-1:(int)$p('revision');
             if ($action==='scan') {
                 $row=$wpdb->get_row($wpdb->prepare("SELECT * FROM $table WHERE order_id=%d",$id));
                 $snap=$row?json_decode($row->snapshot,true):null;$matches=[];
@@ -314,7 +314,7 @@ function pwpro_router() {
     $packed=(int)$wpdb->get_var("SELECT COUNT(*) FROM $table WHERE state='packed'");
     $link=static function($label,$args=[],$primary=false){return '<a class="button '.($primary?'button-primary':'').'" href="'.esc_url(pwpro_url($args)).'">'.esc_html($label).'</a>';};
     $form=static function($action,$r=null){echo '<form method="post">';wp_nonce_field('pwpro_workspace');echo '<input type="hidden" name="workspace_action" value="'.esc_attr($action).'">';if ($r) echo '<input type="hidden" name="revision" value="'.esc_attr($r->revision).'">';};
-    echo '<div class="wrap pw-workspace"><style>.pw-workspace{max-width:1400px;color:#202c3c}.pw-workspace *{box-sizing:border-box}.pw-workspace header{background:#17283e;color:white;padding:20px;border-radius:8px 8px 0 0}.pw-workspace header h1{color:white;margin:0}.pw-workspace nav{display:flex;gap:20px;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid #c3c4c7}.pw-workspace nav a{font-weight:600;text-decoration:none}.pw-workspace nav a[aria-current]{border-bottom:3px solid #2455a4}.pw-panel{background:white;border:1px solid #c3c4c7;padding:16px;margin:14px 0}.pw-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:12px}.pw-metrics strong,.pw-remaining{display:block;font-size:30px;line-height:1.2}.pw-line{display:flex;align-items:center;gap:16px;flex-wrap:wrap;padding:16px 0;border-bottom:1px solid #e1e6ec}.pw-grow{flex:1;min-width:150px}.pw-workspace .button,.pw-workspace input{min-height:44px}.pw-workspace .button{display:inline-flex;align-items:center}.pw-workspace input[type=number]{width:90px}.pw-track{display:flex;background:#edf1f5;height:30px;flex:1;min-width:120px}.pw-track span{display:grid;place-items:center;overflow:hidden}.pw-station{border-bottom:1px solid #dcdcde;padding:8px 0 16px}.pw-order-block{display:grid;place-items:center;color:white;text-shadow:0 1px 3px #000;text-decoration:none;border-right:2px solid white;overflow:hidden;font-weight:600}.pw-order-block:hover{color:white;outline:2px solid #17283e;z-index:1}.pw-product{gap:20px}.pw-product .pw-grow strong{font-size:18px}.pw-photo{width:88px;flex:none}.pw-photo img{width:88px;height:88px;object-fit:contain}.pw-product form{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.pw-order-block{white-space:nowrap;text-overflow:clip}.pw-workspace progress{width:100%;height:18px;accent-color:#16846c}@media print{#adminmenumain,#wpadminbar,#wpfooter,.pw-workspace>h1,.pw-workspace>p,.pw-workspace>nav,.pw-workspace>details,.pw-no-print{display:none!important}#wpcontent{margin:0;padding:0}.pw-print{border:0}.pw-print tr{break-inside:avoid}}.pw-workspace details{margin:16px 0}.pw-workspace a:focus-visible,.pw-workspace button:focus-visible{outline:3px solid #2455a4;outline-offset:2px}</style><h1>PackWorkload</h1><p>Assign orders and manage packing.</p><nav>';
+    echo '<div class="wrap pw-workspace"><style>.pw-workspace{max-width:1400px;color:#202c3c}.pw-workspace *{box-sizing:border-box}.pw-workspace header{background:#17283e;color:white;padding:20px;border-radius:8px 8px 0 0}.pw-workspace header h1{color:white;margin:0}.pw-workspace nav{display:flex;gap:20px;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid #c3c4c7}.pw-workspace nav a{font-weight:600;text-decoration:none}.pw-workspace nav a[aria-current]{border-bottom:3px solid #2455a4}.pw-panel{background:white;border:1px solid #c3c4c7;padding:16px;margin:14px 0}.pw-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:12px}.pw-metrics strong,.pw-remaining{display:block;font-size:30px;line-height:1.2}.pw-line{display:flex;align-items:center;gap:16px;flex-wrap:wrap;padding:16px 0;border-bottom:1px solid #e1e6ec}.pw-grow{flex:1;min-width:150px}.pw-workspace .button,.pw-workspace input{min-height:44px}.pw-workspace .button{display:inline-flex;align-items:center}.pw-workspace input[type=number]{width:90px}.pw-track{display:flex;background:#edf1f5;height:30px;flex:1;min-width:120px}.pw-track span{display:grid;place-items:center;overflow:hidden}.pw-station{border-bottom:1px solid #dcdcde;padding:4px 0 8px}.pw-station .pw-line{padding:8px 0}.pw-station details{margin:8px 0}.pw-product form{max-width:420px}.pw-product .pw-remaining{font-size:36px}.pw-order-block{display:grid;place-items:center;color:white;text-shadow:0 1px 3px #000;text-decoration:none;border-right:2px solid white;overflow:hidden;font-weight:600}.pw-order-block:hover{color:white;outline:2px solid #17283e;z-index:1}.pw-product{gap:20px}.pw-product .pw-grow strong{font-size:18px}.pw-photo{width:88px;flex:none}.pw-photo img{width:88px;height:88px;object-fit:contain}.pw-product form{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.pw-order-block{white-space:nowrap;text-overflow:clip}.pw-workspace progress{width:100%;height:18px;accent-color:#16846c}@media print{#adminmenumain,#wpadminbar,#wpfooter,.pw-workspace>h1,.pw-workspace>p,.pw-workspace>nav,.pw-workspace>details,.pw-no-print{display:none!important}#wpcontent{margin:0;padding:0}.pw-print{border:0}.pw-print tr{break-inside:avoid}}.pw-workspace details{margin:16px 0}.pw-workspace a:focus-visible,.pw-workspace button:focus-visible{outline:3px solid #2455a4;outline-offset:2px}</style><h1>PackWorkload</h1><p>Assign orders and manage packing.</p><nav>';
     foreach (['overview'=>'Allocation','packing'=>'Pack orders'] as $key=>$label) echo '<a '.($view===$key?'aria-current="page"':'').' href="'.esc_url(pwpro_url(['view'=>$key])).'">'.esc_html($label).'</a>';
     echo '</nav>';
     if ($message) echo '<p role="status" class="pw-panel">'.esc_html($message).'</p>';
@@ -357,7 +357,7 @@ function pwpro_router() {
             foreach ($active as $oid=>[$r,$o,$v,$changed]) {
                 if ((int)$r->station!==$s) continue;
                 $done=array_sum($v);$total=$o['items'];$pct=100*$done/max(1,$total);
-                echo '<a class="pw-order-block" style="width:'.esc_attr(100*$total/$max).'%;background:'.($changed?'#ad661c':'linear-gradient(to right,#cbd5e1 '.$pct.'%,#2271b1 '.$pct.'%)').'" href="'.esc_url(pwpro_url(['view'=>'packing','order'=>$oid])).'" aria-label="'.esc_attr('Order #'.$o['number'].' — '.($total-$done).' remaining').'" title="'.esc_attr('Order #'.$o['number'].' — '.($total-$done).' remaining; '.implode(', ',array_map(static function($item){return $item['name'].' × '.$item['qty'];},$o['rows']))).'">#'.esc_html($o['number']).'</a>';
+                echo '<a class="pw-order-block" style="width:'.esc_attr(100*$total/$max).'%;background:'.($changed?'#ad661c':'linear-gradient(to right,#cbd5e1 '.$pct.'%,#2271b1 '.$pct.'%)').'" href="'.esc_url(pwpro_url(['view'=>'packing','order'=>$oid])).'" aria-label="'.esc_attr('Order #'.$o['number'].' — '.($total-$done).' remaining').'" title="'.esc_attr('Order #'.$o['number'].' — '.($total-$done).' remaining; '.implode(', ',array_map(static function($item){return $item['name'].' × '.$item['qty'];},$o['rows']))).'">'.($total/$max>=0.055?'#'.esc_html($o['number']):'').'</a>';
             }
             echo '</div><details><summary>Order details</summary><table class="widefat striped"><thead><tr><th>Order</th><th>Products</th><th>Remaining</th></tr></thead><tbody>';
             foreach ($active as $oid=>[$r,$o,$v,$changed]) {
@@ -388,7 +388,7 @@ function pwpro_router() {
         echo '</section>';
     } elseif ($view==='packing'&&$id&&isset($active[$id])) {
         [$r,$o,$v,$changed]=$active[$id];$station=(int)$r->station;
-        echo '<section class="pw-panel"><p>Station '.esc_html($station).' · '.$link('Change order',['view'=>'packing','station'=>$station]).'</p><h2>Order #'.esc_html($o['number']).'</h2><strong class="pw-remaining">'.esc_html(max(0,$o['items']-array_sum($v))).' remaining units</strong><progress max="'.esc_attr($o['items']).'" value="'.esc_attr(array_sum($v)).'"></progress>';
+        echo '<section class="pw-panel" id="pw-workstation"><p>Station '.esc_html($station).' · '.$link('Change order',['view'=>'packing','station'=>$station]).'</p><h2>Order #'.esc_html($o['number']).'</h2><strong class="pw-remaining">'.esc_html(max(0,$o['items']-array_sum($v))).' remaining units</strong><progress max="'.esc_attr($o['items']).'" value="'.esc_attr(array_sum($v)).'"></progress>';
         if ($changed) echo '<p>Order changed. Packing is blocked until reviewed.</p>';
         else {
             $form('scan',$r);echo '<label>Product SKU <input name="sku" required autocomplete="off" autofocus></label> <button class="button">Verify one unit</button></form><h3>Remaining products</h3>';
@@ -398,14 +398,44 @@ function pwpro_router() {
                     $q=(float)($v[$i]??0);$qty=(float)$item['qty'];if ($finished?$q<$qty:$q>=$qty) continue;
                     $product=$item['sku']!==''?wc_get_product(wc_get_product_id_by_sku($item['sku'])):false;
                     echo '<div class="pw-line pw-product"><div class="pw-photo">'.($product?$product->get_image('thumbnail'):wc_placeholder_img('thumbnail')).'</div><div class="pw-grow"><strong>'.esc_html($item['name']).'</strong><p>'.esc_html($item['variation'].' · '.$item['sku']).'</p><p>'.esc_html($q).' of '.esc_html($qty).' verified</p></div><div><strong class="pw-remaining">'.esc_html($qty-$q).'</strong>Remaining</div>';
-                    $form('verify',$r);echo '<input type="hidden" name="line" value="'.esc_attr($i).'"><label>Confirmed total <input type="number" name="quantity" min="0" max="'.esc_attr($qty).'" step="any" required value="'.esc_attr($q).'"></label> <button class="button">'.($finished?'Save correction':'Save quantity').'</button></form></div>';
+                    $form('verify',$r);echo '<input type="hidden" name="line" value="'.esc_attr($i).'"><label>Confirmed total <input type="number" name="quantity" min="0" max="'.esc_attr($qty).'" step="any" required value="'.esc_attr($q).'"></label> <button class="button">Save quantity</button>'; if ($q>0) echo ' <button class="button" name="target_quantity" value="'.esc_attr(max(0,$q-1)).'">Undo 1</button>'; if ($q<$qty) echo ' <button class="button" name="target_quantity" value="'.esc_attr(min($qty,$q+1)).'">+1</button> <button class="button button-primary" name="target_quantity" value="'.esc_attr($qty).'">Confirm all</button>'; echo '</form></div>';
                 }
                 if ($finished) echo '</details>';
             }
             $all=true;foreach ($o['rows'] as $i=>$item) if ((float)($v[$i]??0)!==(float)$item['qty']) $all=false;
             if ($all) {$form('complete',$r);echo '<button class="button button-primary">Complete order</button></form>';}
         }
-        echo '</section>';
+        echo '<p id="pw-feedback" role="status" aria-live="polite"></p></section>';
+        echo '<script>
+        (()=>{let busy=false;
+        document.addEventListener("submit",async e=>{
+            const form=e.target;
+            if(!form.closest("#pw-workstation"))return;
+            const data=new FormData(form);
+            if(!["scan","verify"].includes(data.get("workspace_action")))return;
+            e.preventDefault();if(busy)return;
+            if(e.submitter && e.submitter.name)data.set(e.submitter.name,e.submitter.value);
+            busy=true;
+            const panel=document.getElementById("pw-workstation");
+            panel.setAttribute("aria-busy","true");
+            panel.querySelectorAll("button").forEach(b=>b.disabled=true);
+            try{
+                const response=await fetch(location.href,{method:"POST",body:data,credentials:"same-origin"});
+                if(!response.ok)throw Error("request");
+                const doc=new DOMParser().parseFromString(await response.text(),"text/html");
+                const next=doc.getElementById("pw-workstation");
+                if(!next)throw Error("response");
+                const message=doc.querySelector(".pw-workspace > [role=status]");
+                panel.replaceWith(next);
+                next.querySelector("#pw-feedback").textContent=message?message.textContent:"Review current progress.";
+                next.querySelector("input[name=sku]")?.focus();
+            }catch(err){
+                panel.querySelector("#pw-feedback").textContent="Update uncertain. Refresh to check saved progress before retrying.";
+                panel.querySelectorAll("input").forEach(b=>b.disabled=true);
+            }finally{busy=false;panel.removeAttribute("aria-busy");}
+        });
+        })();
+        </script>';
     } elseif ($view==='history') {
         echo '<section class="pw-panel"><h2>Completed assignments</h2><p>Most recent 100 by assignment creation time, not completion time.</p>';
         foreach ($wpdb->get_results("SELECT * FROM $table WHERE state='packed' ORDER BY created DESC,order_id DESC LIMIT 100") as $r) {$o=json_decode($r->snapshot,true);echo '<div class="pw-line">Order #'.esc_html($o['number']??$r->order_id).' · Station '.esc_html($r->station).' · Packed</div>';}echo '</section>';
