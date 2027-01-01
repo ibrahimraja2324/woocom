@@ -2,7 +2,7 @@
 /**
  * Plugin Name: PackWorkload Pro
  * Description: Persistent packing sessions, advanced balancing and workload visualization for PackWorkload.
- * Version: 0.5.5
+ * Version: 0.5.6
  * Requires PHP: 7.4
  * License: GPL-2.0-or-later
  * Requires Plugins: packworkload
@@ -398,12 +398,20 @@ function pwpro_router() {
                     $q=(float)($v[$i]??0);$qty=(float)$item['qty'];if ($finished?$q<$qty:$q>=$qty) continue;
                     $product=$item['sku']!==''?wc_get_product(wc_get_product_id_by_sku($item['sku'])):false;
                     echo '<div class="pw-line pw-product"><div class="pw-photo">'.($product?$product->get_image('thumbnail'):wc_placeholder_img('thumbnail')).'</div><div class="pw-grow"><strong>'.esc_html($item['name']).'</strong><p>'.esc_html($item['variation'].' · '.$item['sku']).'</p><p>'.esc_html($q).' of '.esc_html($qty).' verified</p></div><div><strong class="pw-remaining">'.esc_html($qty-$q).'</strong>Remaining</div>';
-                    $form('verify',$r);echo '<input type="hidden" name="line" value="'.esc_attr($i).'"><label>Confirmed total <input type="number" name="quantity" min="0" max="'.esc_attr($qty).'" step="any" required value="'.esc_attr($q).'"></label> <button class="button">Save quantity</button>'; if ($q>0) echo ' <button class="button" name="target_quantity" value="'.esc_attr(max(0,$q-1)).'">Undo 1</button>'; if ($q<$qty) echo ' <button class="button" name="target_quantity" value="'.esc_attr(min($qty,$q+1)).'">+1</button> <button class="button button-primary" name="target_quantity" value="'.esc_attr($qty).'">Confirm all</button>'; echo '</form></div>';
+                    $form('verify',$r);echo '<input type="hidden" name="line" value="'.esc_attr($i).'">';
+                    if (!$finished) {
+                        if ($qty-$q>1) echo '<button class="button" name="target_quantity" value="'.esc_attr($q+1).'">+1</button> ';
+                        echo '<button class="button button-primary" name="target_quantity" value="'.esc_attr($qty).'">'.($qty-$q===1.0?'Confirm item':'Confirm remaining').'</button>';
+                    }
+                    if ($q>0) {
+                        echo '<details><summary>Correct quantity</summary><label>Verified total <input type="number" name="quantity" min="0" max="'.esc_attr($qty).'" step="any" value="'.esc_attr($q).'"></label> <button class="button">Save correction</button> <button class="button" name="target_quantity" value="'.esc_attr(max(0,$q-1)).'">Undo 1</button></details>';
+                    }
+                    echo '</form></div>';
                 }
                 if ($finished) echo '</details>';
             }
             $all=true;foreach ($o['rows'] as $i=>$item) if ((float)($v[$i]??0)!==(float)$item['qty']) $all=false;
-            if ($all) {$form('complete',$r);echo '<button class="button button-primary">Complete order</button></form>';}
+            if ($all) {echo '<h3>All items verified — ready to complete</h3>'; $form('complete',$r);echo '<button class="button button-primary">Complete order</button></form>';}
         }
         echo '<p id="pw-feedback" role="status" aria-live="polite"></p></section>';
         echo '<script>
@@ -411,6 +419,7 @@ function pwpro_router() {
         document.addEventListener("submit",async e=>{
             const form=e.target;
             if(!form.closest("#pw-workstation"))return;
+            if(busy){e.preventDefault();return;}
             const data=new FormData(form);
             if(!["scan","verify"].includes(data.get("workspace_action")))return;
             e.preventDefault();if(busy)return;
