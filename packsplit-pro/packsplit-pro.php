@@ -2,7 +2,7 @@
 /**
  * Plugin Name: PackWorkload Pro
  * Description: Persistent packing sessions, advanced balancing and workload visualization for PackWorkload.
- * Version: 0.5.6
+ * Version: 0.5.7
  * Requires PHP: 7.4
  * License: GPL-2.0-or-later
  * Requires Plugins: packworkload
@@ -269,6 +269,16 @@ function pwpro_router() {
         } elseif ($action==='create') {
             $count=filter_var($p('count'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1,'max_range'=>20]]);$metric=$p('metric')?:'items';$result=$count===false?new WP_Error('count','Enter 1–20 stations.'):pwpro_create($count,$metric);
             if (!is_wp_error($result)&&$result>0) {update_option('pwpro_station_count',$count,false);update_option('pwpro_metric',$metric,false);}
+        } elseif (in_array($action,['pause','resume'],true)) {
+            $revision=filter_var($p('revision'),FILTER_VALIDATE_INT);
+            $reason=$p('reason');
+            if ($revision===false || $revision<0 || ($action==='pause'&&!in_array($reason,['missing','damaged','wrong','barcode'],true))) $result=new WP_Error('issue','Invalid issue request.');
+            elseif ($action==='pause') $result=$wpdb->query($wpdb->prepare("UPDATE $table SET state=%s,revision=revision+1 WHERE order_id=%d AND state='pending' AND revision=%d",'hold_'.$reason,$id,$revision));
+            else {
+                $row=$wpdb->get_row($wpdb->prepare("SELECT * FROM $table WHERE order_id=%d",$id));
+                if (!$row || wp_json_encode(pwpro_snapshot(wc_get_order($id)))!==$row->snapshot) $result=new WP_Error('changed','Order changed. Review before resuming.');
+                else $result=$wpdb->query($wpdb->prepare("UPDATE $table SET state='pending',revision=revision+1 WHERE order_id=%d AND state IN ('hold_missing','hold_damaged','hold_wrong','hold_barcode') AND revision=%d",$id,$revision));
+            }
         } elseif (in_array($action,['verify','complete','scan'],true)) {
             $line=$p('line')===''?-1:(int)$p('line');$quantity=$p('target_quantity')!==''?$p('target_quantity'):$p('quantity');$revision=$p('revision')===''?-1:(int)$p('revision');
             if ($action==='scan') {
@@ -289,13 +299,13 @@ function pwpro_router() {
         }
         $message=is_wp_error($result)?$result->get_error_message():($action==='preview'?'Allocation preview — not saved.':($result>0?'Progress saved.':'No change saved. Review current work.'));
     }
-    $rows=$wpdb->get_results("SELECT * FROM $table WHERE state='pending' ORDER BY station,created,order_id");
+    $rows=$wpdb->get_results("SELECT * FROM $table WHERE state IN ('pending','hold_missing','hold_damaged','hold_wrong','hold_barcode') ORDER BY station,created,order_id");
     if ($wpdb->last_error) { echo '<div class="wrap"><p>Unable to load assignments.</p></div>';return; }
     $active=[];$loads=[];$blocked=0;
     foreach ($rows as $r) {
         $o=json_decode($r->snapshot,true);if (!is_array($o)||!isset($o['rows'],$o['items'])) continue;
         $v=json_decode($r->verified??'[]',true)?:[];$done=array_sum($v);
-        $changed=wp_json_encode(pwpro_snapshot(wc_get_order($r->order_id)))!==$r->snapshot;
+        $changed=$r->state!=='pending'||wp_json_encode(pwpro_snapshot(wc_get_order($r->order_id)))!==$r->snapshot;
         $active[$r->order_id]=[$r,$o,$v,$changed];
         $s=(int)$r->station;if (!isset($loads[$s])) $loads[$s]=[0,0,0,0];
         $loads[$s][0]+=$done;$loads[$s][$changed?2:1]+=max(0,$o['items']-$done);$loads[$s][3]++;
@@ -389,9 +399,13 @@ function pwpro_router() {
     } elseif ($view==='packing'&&$id&&isset($active[$id])) {
         [$r,$o,$v,$changed]=$active[$id];$station=(int)$r->station;
         echo '<section class="pw-panel" id="pw-workstation"><p>Station '.esc_html($station).' · '.$link('Change order',['view'=>'packing','station'=>$station]).'</p><h2>Order #'.esc_html($o['number']).'</h2><strong class="pw-remaining">'.esc_html(max(0,$o['items']-array_sum($v))).' remaining units</strong><progress max="'.esc_attr($o['items']).'" value="'.esc_attr(array_sum($v)).'"></progress>';
-        if ($changed) echo '<p>Order changed. Packing is blocked until reviewed.</p>';
+        if ($r->state!=='pending') {
+            $reasons=['hold_missing'=>'Missing stock','hold_damaged'=>'Damaged product','hold_wrong'=>'Incorrect product','hold_barcode'=>'Barcode problem'];
+            echo '<h3>Packing paused — '.esc_html($reasons[$r->state]??'Needs review').'</h3><p>Verified quantities are retained. Resolve the issue before resuming.</p>';
+            $form('resume',$r);echo '<button class="button button-primary">Issue resolved — resume packing</button></form>';
+        } elseif ($changed) echo '<p>Order changed. Packing is blocked until reviewed.</p>';
         else {
-            $form('scan',$r);echo '<label>Product SKU <input name="sku" required autocomplete="off" autofocus></label> <button class="button">Verify one unit</button></form><h3>Remaining products</h3>';
+            if (array_sum($v)<$o['items']) { $form('scan',$r);echo '<label>Product SKU <input name="sku" required autocomplete="off" autofocus></label> <button class="button">Verify one unit</button></form><h3>Remaining products</h3>'; }
             foreach ([false,true] as $finished) {
                 if ($finished) echo '<details><summary>Verified products and corrections</summary>';
                 foreach ($o['rows'] as $i=>$item) {
@@ -410,6 +424,8 @@ function pwpro_router() {
                 }
                 if ($finished) echo '</details>';
             }
+            echo '<details><summary>Report packing issue</summary>';
+            $form('pause',$r);echo '<label>Reason <select name="reason" required><option value="missing">Missing stock</option><option value="damaged">Damaged product</option><option value="wrong">Incorrect product</option><option value="barcode">Barcode problem</option></select></label> <button class="button">Pause order</button></form></details>';
             $all=true;foreach ($o['rows'] as $i=>$item) if ((float)($v[$i]??0)!==(float)$item['qty']) $all=false;
             if ($all) {echo '<h3>All items verified — ready to complete</h3>'; $form('complete',$r);echo '<button class="button button-primary">Complete order</button></form>';}
         }
