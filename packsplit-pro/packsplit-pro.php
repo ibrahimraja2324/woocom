@@ -2,7 +2,7 @@
 /**
  * Plugin Name: PackWorkload Pro
  * Description: Persistent packing sessions, advanced balancing and workload visualization for PackWorkload.
- * Version: 0.5.9
+ * Version: 0.6.0
  * Requires PHP: 7.4
  * License: GPL-2.0-or-later
  * Requires Plugins: packworkload
@@ -63,17 +63,22 @@ function pwpro_install() {
         created datetime NOT NULL,
         verified longtext NULL,
         revision bigint(20) unsigned NOT NULL DEFAULT 0,
+        started tinyint(1) unsigned NOT NULL DEFAULT 0,
         PRIMARY KEY  (order_id),
         KEY batch (batch)
     ) " . $wpdb->get_charset_collate() . ";");
 }
 register_activation_hook(__FILE__, 'pwpro_install');
 add_action('admin_init', static function() {
-    if (current_user_can('manage_woocommerce') && get_option('pwpro_schema') !== '3') {
+    if (current_user_can('manage_woocommerce') && get_option('pwpro_schema') !== '4') {
         pwpro_install();
         global $wpdb;
         $columns = $wpdb->get_col('SHOW COLUMNS FROM '.pwpro_table());
-        if (in_array('verified',$columns,true) && in_array('revision',$columns,true)) update_option('pwpro_schema','3',false);
+        if (in_array('started',$columns,true) && in_array('verified',$columns,true) && in_array('revision',$columns,true)) {
+            // Historical pending assignments cannot prove that physical packing never began.
+            $n=$wpdb->query("UPDATE ".pwpro_table()." SET started=1,revision=revision+1 WHERE started=0");
+            if ($n!==false) update_option('pwpro_schema','4',false);
+        }
     }
 });
 add_action('admin_menu', static function() {
@@ -106,16 +111,21 @@ function pwpro_change($id,$action,$station=0,$revision=-1,$line=-1,$quantity=nul
     if (!$row || (int)$row->revision !== $revision) return new WP_Error('stale','Assignment changed. Reload and try again.');
     $snapshot = json_decode($row->snapshot,true);
     $verified = json_decode($row->verified ?? '[]',true) ?: [];
+    if ($action==='start') {
+        if (wp_json_encode(pwpro_snapshot(wc_get_order($id)))!==$row->snapshot) return new WP_Error('changed','Order changed. Review before packing.');
+        return $wpdb->query($wpdb->prepare("UPDATE $table SET started=1,revision=revision+1 WHERE order_id=%d AND state='pending' AND started=0 AND revision=%d",$id,$revision));
+    }
     if (in_array($action,['verify','complete'],true)) {
         if (wp_json_encode(pwpro_snapshot(wc_get_order($id))) !== $row->snapshot) return new WP_Error('changed','Order changed. Review before packing.');
         if ($action === 'verify') {
             if (!isset($snapshot['rows'][$line]) || !is_numeric($quantity) || !is_finite((float)$quantity) || (float)$quantity < 0 || (float)$quantity > (float)$snapshot['rows'][$line]['qty']) return new WP_Error('quantity','Invalid confirmed quantity.');
             $verified[$line]=(float)$quantity;
-            return $wpdb->query($wpdb->prepare("UPDATE $table SET verified=%s,revision=revision+1 WHERE order_id=%d AND state='pending' AND revision=%d",wp_json_encode($verified),$id,$revision));
+            return $wpdb->query($wpdb->prepare("UPDATE $table SET verified=%s,started=1,revision=revision+1 WHERE order_id=%d AND state='pending' AND revision=%d",wp_json_encode($verified),$id,$revision));
         }
         foreach ($snapshot['rows'] as $i=>$item) if ((float)($verified[$i]??0)!==(float)$item['qty']) return new WP_Error('incomplete','Confirm every item before completing this order.');
         return $wpdb->query($wpdb->prepare("UPDATE $table SET state='packed',revision=revision+1 WHERE order_id=%d AND state='pending' AND revision=%d",$id,$revision));
     }
+    if (in_array($action,['move','release'],true) && ((int)$row->started || array_sum($verified)>0)) return new WP_Error('progress','Started assignments cannot be moved or released.');
     if ($action === 'move' && $station>=1 && $station<=20) return $wpdb->query($wpdb->prepare("UPDATE $table SET station=%d,revision=revision+1 WHERE order_id=%d AND state='pending' AND revision=%d",$station,$id,$revision));
     if ($action === 'release') {
         if (array_sum($verified)>0) return new WP_Error('progress','Reset confirmed quantities before releasing this assignment.');
@@ -268,13 +278,13 @@ function pwpro_router() {
             $revision=filter_var($p('revision'),FILTER_VALIDATE_INT);
             $reason=$p('reason');
             if ($revision===false || $revision<0 || ($action==='pause'&&!in_array($reason,['missing','damaged','wrong','barcode'],true))) $result=new WP_Error('issue','Invalid issue request.');
-            elseif ($action==='pause') $result=$wpdb->query($wpdb->prepare("UPDATE $table SET state=%s,revision=revision+1 WHERE order_id=%d AND state='pending' AND revision=%d",'hold_'.$reason,$id,$revision));
+            elseif ($action==='pause') $result=$wpdb->query($wpdb->prepare("UPDATE $table SET state=%s,started=1,revision=revision+1 WHERE order_id=%d AND state='pending' AND revision=%d",'hold_'.$reason,$id,$revision));
             else {
                 $row=$wpdb->get_row($wpdb->prepare("SELECT * FROM $table WHERE order_id=%d",$id));
                 if (!$row || wp_json_encode(pwpro_snapshot(wc_get_order($id)))!==$row->snapshot) $result=new WP_Error('changed','Order changed. Review before resuming.');
-                else $result=$wpdb->query($wpdb->prepare("UPDATE $table SET state='pending',revision=revision+1 WHERE order_id=%d AND state IN ('hold_missing','hold_damaged','hold_wrong','hold_barcode') AND revision=%d",$id,$revision));
+                else $result=$wpdb->query($wpdb->prepare("UPDATE $table SET state='pending',started=1,revision=revision+1 WHERE order_id=%d AND state IN ('hold_missing','hold_damaged','hold_wrong','hold_barcode') AND revision=%d",$id,$revision));
             }
-        } elseif (in_array($action,['verify','complete','scan'],true)) {
+        } elseif (in_array($action,['start','verify','complete','scan'],true)) {
             $line=$p('line')===''?-1:(int)$p('line');$quantity=$p('target_quantity')!==''?$p('target_quantity'):$p('quantity');$revision=$p('revision')===''?-1:(int)$p('revision');
             if ($action==='scan') {
                 $row=$wpdb->get_row($wpdb->prepare("SELECT * FROM $table WHERE order_id=%d",$id));
@@ -409,7 +419,9 @@ function pwpro_router() {
             echo '<h3>Packing paused — '.esc_html($reasons[$r->state]??'Needs review').'</h3><p>Verified quantities are retained. Resolve the issue before resuming.</p>';
             $form('resume',$r);echo '<button class="button button-primary">Issue resolved — resume packing</button></form>';
         } elseif ($changed) echo '<p>Order changed. Packing is blocked until reviewed.</p>';
-        else {
+        elseif (!(int)$r->started) {
+            $form('start',$r);echo '<p>Start packing before physically handling this order. This protects it from reassignment.</p><button class="button button-primary">Start packing</button></form>';
+        } else {
             if (array_sum($v)<$o['items']) { $form('scan',$r);echo '<label>Product SKU <input name="sku" required autocomplete="off" autofocus></label> <button class="button">Verify one unit</button></form><h3>Remaining products</h3>'; }
             foreach ([false,true] as $finished) {
                 if ($finished) echo '<details><summary>Verified products and corrections</summary>';
@@ -496,7 +508,7 @@ function pwpro_claim($id) {
     $json=wp_json_encode($snapshot);
     if ($json===false) return new WP_Error('encoding','Could not save order.');
     $table=pwpro_table();
-    return $wpdb->query($wpdb->prepare("INSERT INTO $table (order_id,batch,station,state,snapshot,created) VALUES (%d,%s,1,'pending',%s,%s) ON DUPLICATE KEY UPDATE order_id=order_id",$id,wp_generate_uuid4(),$json,current_time('mysql',true)));
+    return $wpdb->query($wpdb->prepare("INSERT INTO $table (order_id,batch,station,state,snapshot,created,started) VALUES (%d,%s,1,'pending',%s,%s,1) ON DUPLICATE KEY UPDATE order_id=order_id",$id,wp_generate_uuid4(),$json,current_time('mysql',true)));
 }
 function pwpro_order_columns($columns) {
     if (current_user_can('manage_woocommerce')) $columns['pwpro_packing']='Packing';
@@ -539,7 +551,7 @@ function pwpro_remaining_weight($snapshot,$verified,$metric) {
 function pwpro_workload($count,$metric,$lock=false) {
     global $wpdb;
     $table=pwpro_table();
-    $rows=$wpdb->get_results("SELECT order_id,station,state,snapshot,verified,revision FROM $table ORDER BY order_id".($lock?' FOR UPDATE':''));
+    $rows=$wpdb->get_results("SELECT order_id,station,state,snapshot,verified,revision,started FROM $table ORDER BY order_id".($lock?' FOR UPDATE':''));
     if ($wpdb->last_error || !is_array($rows)) return new WP_Error('database','Cannot read station workloads.');
     $loads=array_fill(0,$count,0);
     foreach ($rows as $row) {
@@ -594,7 +606,7 @@ function pwpro_redistribution($count,$metric,$lock=false) {
     $base=pwpro_workload($count,$metric,$lock);
     if (is_wp_error($base)) return $base;
     $table=pwpro_table();
-    $rows=$wpdb->get_results("SELECT * FROM $table WHERE state='pending' ORDER BY order_id".($lock?' FOR UPDATE':''));
+    $rows=$wpdb->get_results("SELECT * FROM $table WHERE state='pending' AND started=0 ORDER BY order_id".($lock?' FOR UPDATE':''));
     if ($wpdb->last_error) return new WP_Error('database','Cannot read pending orders.');
     $candidates=[];
     foreach ($rows as $r) {
@@ -615,7 +627,7 @@ function pwpro_save_redistribution($plan) {
         $wpdb->query('ROLLBACK');return new WP_Error('stale','Redistribution changed. Generate a new preview.');
     }
     foreach ($plan['moves'] as $m) {
-        $n=$wpdb->query($wpdb->prepare("UPDATE $table SET station=%d,revision=revision+1 WHERE order_id=%d AND station=%d AND revision=%d AND state='pending'",$m['to']+1,$m['id'],$m['from']+1,$m['revision']));
+        $n=$wpdb->query($wpdb->prepare("UPDATE $table SET station=%d,revision=revision+1 WHERE order_id=%d AND station=%d AND revision=%d AND state='pending' AND started=0",$m['to']+1,$m['id'],$m['from']+1,$m['revision']));
         if ($n!==1) {$wpdb->query('ROLLBACK');return new WP_Error('conflict','Redistribution could not be saved.');}
     }
     if ($wpdb->query('COMMIT')===false) {$wpdb->query('ROLLBACK');return new WP_Error('database','Cannot commit redistribution.');}
