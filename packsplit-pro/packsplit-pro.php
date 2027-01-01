@@ -2,7 +2,7 @@
 /**
  * Plugin Name: PackWorkload Pro
  * Description: Persistent packing sessions, advanced balancing and workload visualization for PackWorkload.
- * Version: 0.5.7
+ * Version: 0.5.8
  * Requires PHP: 7.4
  * License: GPL-2.0-or-later
  * Requires Plugins: packworkload
@@ -95,29 +95,9 @@ function pwpro_snapshot($order) {
 function pwpro_create($count, $metric) {
     global $wpdb;
     if ($count < 1 || $count > 20 || !in_array($metric,['orders','items','lines'],true)) return new WP_Error('settings','Invalid settings.');
-    $table = pwpro_table(); $orders = [];
-    $page = 1;
-    do {
-        $result = wc_get_orders(['status'=>['wc-processing'],'type'=>'shop_order','limit'=>200,'page'=>$page++,'paginate'=>true,'orderby'=>'ID','order'=>'ASC']);
-        foreach ($result->orders as $order) {
-            if ($wpdb->get_var($wpdb->prepare("SELECT order_id FROM $table WHERE order_id=%d",$order->get_id()))) continue;
-            $snapshot = pwpro_snapshot($order);
-            if ($snapshot) $orders[] = $snapshot;
-            if (count($orders)>=200) break;
-        }
-    } while (count($orders)<200 && $page <= $result->max_num_pages);
-    if (!$orders) return 0;
-    $batch = wp_generate_uuid4(); $saved = 0;
-    foreach (packsplit_balance($orders,$count,$metric) as $i=>$bin) {
-        foreach ($bin['orders'] as $o) {
-            $json = wp_json_encode($o);
-            if ($json === false) return new WP_Error('encoding','Could not encode order. Previously saved assignments remain available.');
-            $n = $wpdb->query($wpdb->prepare("INSERT INTO $table (order_id,batch,station,state,snapshot,created) VALUES (%d,%s,%d,'pending',%s,%s) ON DUPLICATE KEY UPDATE order_id=order_id",$o['id'],$batch,$i+1,$json,current_time('mysql',true)));
-            if ($n === false) return new WP_Error('database','Save failed. Previously saved assignments remain available.');
-            $saved += $n;
-        }
-    }
-    return $saved;
+    $plan=pwpro_plan($count,$metric);
+    if (is_wp_error($plan)) return $plan;
+    return pwpro_save_plan($plan);
 }
 function pwpro_change($id,$action,$station=0,$revision=-1,$line=-1,$quantity=null) {
     global $wpdb;
@@ -337,12 +317,13 @@ function pwpro_router() {
         foreach (['orders'=>'Order count','items'=>'Item quantity','lines'=>'Order lines'] as $key=>$label) echo '<option value="'.esc_attr($key).'"'.selected($metric,$key,false).'>'.esc_html($label).'</option>';
         echo '</select></label> <button class="button button-primary">Generate allocation</button></form>'; } else { echo '<p>All eligible orders are assigned. '.$link('Continue packing',['view'=>'packing'],true).'</p>'; } echo '</section>';
         if ($plan) {
-            echo '<section class="pw-panel"><h2>Allocation preview</h2><p>Only unassigned orders are included. Save this allocation before using its packing lists.</p>';
+            echo '<section class="pw-panel"><h2>Allocation preview</h2><p>New orders are balanced against existing unfinished work. Existing assignments stay in place.</p>';
             $max=max(1,...array_column($plan['bins'],'load'));
             foreach ($plan['bins'] as $i=>$bin) {
-                echo '<section class="pw-plan-sheet"><h3>Packer '.esc_html($i+1).' · '.esc_html(count($bin['orders'])).' orders · '.esc_html($bin['load']).' '.esc_html($metric).'</h3><div class="pw-track">';
+                echo '<section class="pw-plan-sheet"><h3>Packer '.esc_html($i+1).' · '.esc_html(count($bin['orders'])).' new orders · '.esc_html($bin['existing']).' existing + '.esc_html($bin['load']-$bin['existing']).' new = '.esc_html($bin['load']).' '.esc_html($metric).'</h3><div class="pw-track">';
+                if ($bin['existing']>0) echo '<span style="background:#64748b;color:white;width:'.esc_attr(100*$bin['existing']/$max).'%">Existing</span>';
                 foreach ($bin['orders'] as $o) { $weight=$metric==='orders'?1:$o[$metric];echo '<a style="background:#2271b1;color:white;text-align:center;overflow:hidden;width:'.esc_attr(100*$weight/$max).'%" href="#pw-preview-'.esc_attr($o['id']).'">#'.esc_html($o['number']).'</a>'; }
-                if (!$bin['orders']) { echo '</div><p>No orders assigned.</p></section>';continue; }
+                if (!$bin['orders']) { echo '</div><p>No new orders assigned.</p></section>';continue; }
                 echo '</div><details><summary>Packing list</summary><table class="widefat striped"><thead><tr><th>Order</th><th>Product</th><th>SKU</th><th>Qty</th></tr></thead><tbody>';
                 foreach ($bin['orders'] as $o) foreach ($o['rows'] as $j=>$item) echo '<tr'.($j===0?' id="pw-preview-'.esc_attr($o['id']).'"':'').'><td>#'.esc_html($o['number']).'</td><td>'.esc_html($item['name'].' '.$item['variation']).'</td><td>'.esc_html($item['sku']).'</td><td>'.esc_html($item['qty']).'</td></tr>';
                 echo '</tbody></table></details></section>';
@@ -522,6 +503,45 @@ function pwpro_order_column($column,$order) {
 add_action('manage_shop_order_posts_custom_column','pwpro_order_column',10,2);
 add_action('manage_woocommerce_page_wc-orders_custom_column','pwpro_order_column',10,2);
 
+function pwpro_remaining_weight($snapshot,$verified,$metric) {
+    if ($metric==='orders') return 1;
+    $load=0;
+    foreach ($snapshot['rows'] as $i=>$item) {
+        $remaining=max(0,(float)$item['qty']-max(0,(float)($verified[$i]??0)));
+        $load += $metric==='lines' ? (int)($remaining>0) : $remaining;
+    }
+    return $load;
+}
+function pwpro_workload($count,$metric,$lock=false) {
+    global $wpdb;
+    $table=pwpro_table();
+    $rows=$wpdb->get_results("SELECT order_id,station,state,snapshot,verified,revision FROM $table ORDER BY order_id".($lock?' FOR UPDATE':''));
+    if ($wpdb->last_error || !is_array($rows)) return new WP_Error('database','Cannot read station workloads.');
+    $loads=array_fill(0,$count,0);
+    foreach ($rows as $row) {
+        if ($row->state==='packed') continue;
+        $i=(int)$row->station-1;
+        if ($i<0 || $i>=$count) return new WP_Error('stations','An outstanding assignment uses a station outside the selected range.');
+        $snapshot=json_decode($row->snapshot,true);
+        $verified=json_decode($row->verified??'[]',true);
+        if (!isset($snapshot['rows']) || !is_array($verified)) return new WP_Error('snapshot','Invalid saved packing data.');
+        $loads[$i]+=pwpro_remaining_weight($snapshot,$verified,$metric);
+    }
+    return ['loads'=>$loads,'signature'=>hash('sha256',serialize($rows))];
+}
+function pwpro_balance_workload($orders,$loads,$metric) {
+    $weight=static function($o) use ($metric) {return $metric==='orders'?1:$o[$metric];};
+    usort($orders,static function($a,$b) use ($weight) {return ($weight($b)<=>$weight($a))?:($a['id']<=>$b['id']);});
+    $bins=[];
+    foreach ($loads as $load) $bins[]=['existing'=>$load,'load'=>$load,'orders'=>[]];
+    foreach ($orders as $o) {
+        $best=0;
+        foreach ($bins as $i=>$bin) if ($bin['load']<$bins[$best]['load']) $best=$i;
+        $bins[$best]['orders'][]=$o;
+        $bins[$best]['load']+=$weight($o);
+    }
+    return $bins;
+}
 function pwpro_plan($count,$metric) {
     global $wpdb;
     $table=pwpro_table();$orders=[];$page=1;
@@ -535,12 +555,18 @@ function pwpro_plan($count,$metric) {
         }
     } while (count($orders)<200 && $page<=$q->max_num_pages);
     if (!$orders) return new WP_Error('empty','No unassigned orders. Continue packing existing assignments.');
-    return ['count'=>$count,'metric'=>$metric,'bins'=>packsplit_balance($orders,$count,$metric)];
+    $workload=pwpro_workload($count,$metric);
+    if (is_wp_error($workload)) return $workload;
+    return ['count'=>$count,'metric'=>$metric,'signature'=>$workload['signature'],'bins'=>pwpro_balance_workload($orders,$workload['loads'],$metric)];
 }
 function pwpro_save_plan($plan) {
     global $wpdb;
     $table=pwpro_table();$batch=wp_generate_uuid4();$saved=0;
     if ($wpdb->query('START TRANSACTION')===false) return new WP_Error('database','Cannot start allocation.');
+    $workload=pwpro_workload($plan['count'],$plan['metric'],true);
+    if (is_wp_error($workload) || !isset($plan['signature']) || $workload['signature']!==$plan['signature']) {
+        $wpdb->query('ROLLBACK');return new WP_Error('stale','Station workload changed. Generate a new allocation.');
+    }
     foreach ($plan['bins'] as $i=>$bin) foreach ($bin['orders'] as $o) {
         $json=wp_json_encode($o);
         if ($json===false || wp_json_encode(pwpro_snapshot(wc_get_order($o['id'])))!==$json) {
